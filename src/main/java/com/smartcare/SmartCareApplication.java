@@ -7,6 +7,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 public class SmartCareApplication {
 
 	public static void main(String[] args) {
+
 		SpringApplication.run(SmartCareApplication.class, args);
 	}
 
