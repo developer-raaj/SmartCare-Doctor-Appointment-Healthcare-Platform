@@ -1,0 +1,146 @@
+package com.smartcare.service;
+
+import com.smartcare.dto.DoctorSlotRequest;
+import com.smartcare.dto.DoctorSlotResponse;
+import com.smartcare.entity.Doctor;
+import com.smartcare.entity.DoctorSlot;
+import com.smartcare.enums.DoctorApprovalStatus;
+import com.smartcare.enums.SlotStatus;
+import com.smartcare.repository.DoctorRepository;
+import com.smartcare.repository.DoctorSlotRepository;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.time.LocalDate;
+import java.util.List;
+
+@Service
+@RequiredArgsConstructor
+public class DoctorSlotService {
+
+    private final DoctorSlotRepository doctorSlotRepository;
+    private final DoctorRepository doctorRepository;
+
+    // Create doctor availability slot
+    @Transactional
+    public DoctorSlotResponse createSlot(
+            Long doctorId,
+            DoctorSlotRequest request) {
+
+        Doctor doctor = doctorRepository.findById(doctorId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Doctor not found with ID: " + doctorId
+                ));
+
+        if (doctor.getApprovalStatus()
+                != DoctorApprovalStatus.APPROVED) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Only approved doctors can create slots"
+            );
+        }
+
+        if (request.getSlotDate() == null ||
+                request.getStartTime() == null ||
+                request.getEndTime() == null) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Date, start time and end time are required"
+            );
+        }
+
+        if (request.getSlotDate().isBefore(LocalDate.now())) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Cannot create slots for past dates"
+            );
+        }
+
+        if (!request.getEndTime().isAfter(request.getStartTime())) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "End time must be after start time"
+            );
+        }
+
+        boolean overlapping =
+                doctorSlotRepository.existsOverlappingSlot(
+                        doctorId,
+                        request.getSlotDate(),
+                        request.getStartTime(),
+                        request.getEndTime()
+                );
+
+        if (overlapping) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Slot overlaps with an existing slot"
+            );
+        }
+
+        DoctorSlot slot = new DoctorSlot();
+
+        slot.setDoctor(doctor);
+        slot.setSlotDate(request.getSlotDate());
+        slot.setStartTime(request.getStartTime());
+        slot.setEndTime(request.getEndTime());
+        slot.setStatus(SlotStatus.AVAILABLE);
+
+        DoctorSlot savedSlot =
+                doctorSlotRepository.save(slot);
+
+        return mapToResponse(savedSlot);
+    }
+
+    // Get available slots for a doctor on a particular date
+    public List<DoctorSlotResponse> getAvailableSlots(
+            Long doctorId,
+            LocalDate date) {
+
+        if (!doctorRepository.existsById(doctorId)) {
+            throw new ResponseStatusException(
+                    HttpStatus.NOT_FOUND,
+                    "Doctor not found with ID: " + doctorId
+            );
+        }
+
+        if (date == null || date.isBefore(LocalDate.now())) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Please provide a valid current or future date"
+            );
+        }
+
+        List<DoctorSlot> slots =
+                doctorSlotRepository
+                        .findByDoctor_IdAndSlotDateAndStatusOrderByStartTimeAsc(
+                                doctorId,
+                                date,
+                                SlotStatus.AVAILABLE
+                        );
+
+        return slots.stream()
+                .map(this::mapToResponse)
+                .toList();
+    }
+
+    // Convert Entity into DTO
+    private DoctorSlotResponse mapToResponse(
+            DoctorSlot slot) {
+
+        return new DoctorSlotResponse(
+                slot.getId(),
+                slot.getDoctor().getId(),
+                slot.getSlotDate(),
+                slot.getStartTime(),
+                slot.getEndTime(),
+                slot.getStatus()
+        );
+    }
+}
