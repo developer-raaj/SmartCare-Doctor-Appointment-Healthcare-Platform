@@ -11,7 +11,14 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "appointments")
+@Table(name = "appointments",
+        uniqueConstraints = {
+                @UniqueConstraint(
+                        name = "uk_appointment_doctor_slot",
+                        columnNames = {"doctor_slot_id"}
+                )
+        }
+)
 @Getter
 @Setter
 @NoArgsConstructor

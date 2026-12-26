@@ -17,10 +17,13 @@ import com.smartcare.repository.DoctorSlotRepository;
 import com.smartcare.repository.PatientRepository;
 import com.smartcare.service.AppointmentService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.List;
 import java.util.UUID;
 
@@ -53,27 +56,43 @@ public class AppointmentServiceImpl implements AppointmentService {
         }
 
         // 4. Validate doctor slot
-        DoctorSlot slot = doctorSlotRepository.findById(request.getDoctorSlotId())
+        DoctorSlot slot = doctorSlotRepository.findByIdForUpdate(request.getDoctorSlotId())
                 .orElseThrow(() ->
                         new ResourceNotFoundException("Doctor slot not found"));
 
-        // 5. Check slot belongs to selected doctor
+        // 5. Prevent booking for past dates
+        if (slot.getSlotDate().isBefore(LocalDate.now())) {
+            throw new BusinessException(
+                    "Cannot book appointment for a past date"
+            );
+        }
+
+        // 6.Prevent booking pastime slots
+        if (slot.getSlotDate().isEqual(LocalDate.now())
+                && !slot.getStartTime().isAfter(LocalTime.now())) {
+
+            throw new BusinessException(
+                    "Cannot book an appointment for a past time slot"
+            );
+        }
+
+        // 7. Check slot belongs to selected doctor
         if (!slot.getDoctor().getId().equals(doctor.getId())) {
             throw new BusinessException(
                     "Selected slot does not belong to this doctor");
         }
 
-        // 6. Check slot availability
+        // 8. Check slot availability
         if (slot.getStatus() != SlotStatus.AVAILABLE) {
             throw new BusinessException("Selected slot is not available");
         }
 
-        // 7. Prevent duplicate booking
+        // 9. Prevent duplicate booking
         if (appointmentRepository.existsByDoctorSlotId(slot.getId())) {
             throw new BusinessException("This slot is already booked");
         }
 
-        // 8. Create appointment
+        // 10. Create appointment
         Appointment appointment = new Appointment();
 
         appointment.setAppointmentNumber(
@@ -88,15 +107,15 @@ public class AppointmentServiceImpl implements AppointmentService {
         appointment.setReason(request.getReason());
         appointment.setStatus(AppointmentStatus.PENDING);
 
-        // 9. Save appointment
+        // 11. Save appointment
         Appointment savedAppointment =
                 appointmentRepository.save(appointment);
 
-        // 10. Update slot status
+        // 12. Update slot status
         slot.setStatus(SlotStatus.BOOKED);
         doctorSlotRepository.save(slot);
 
-        // 11. Return response
+        // 13. Return response
         return mapToResponse(savedAppointment);
     }
 
@@ -241,37 +260,32 @@ public class AppointmentServiceImpl implements AppointmentService {
         return mapToResponse(updatedAppointment);
     }
 
-
     @Override
     @Transactional(readOnly = true)
-    public List<AppointmentResponse> searchAppointments(
+    public Page<AppointmentResponse> searchAppointments(
             Long patientId,
             Long doctorId,
             AppointmentStatus status,
-            LocalDate date) {
+            LocalDate date,
+            Pageable pageable) {
 
-        List<Appointment> appointments =
+        Page<Appointment> appointments =
                 appointmentRepository.searchAppointments(
                         patientId,
                         doctorId,
                         status,
-                        date
-                );
+                        date,
+                        pageable);
 
-        return appointments.stream()
-                .map(this::mapToResponse)
-                .toList();
+        return appointments.map(this::mapToResponse);
     }
 
     @Override
     @Transactional(readOnly = true)
-    public List<AppointmentResponse> getAllAppointments(){
-        List<Appointment> appointments =
-                appointmentRepository.findAll();
+    public Page<AppointmentResponse> getAllAppointments(Pageable pageable) {
 
-        return appointments.stream()
-                .map(this::mapToResponse)
-                .toList();
+        return appointmentRepository.findAll(pageable)
+                .map(this::mapToResponse);
     }
 
     private AppointmentResponse mapToResponse(Appointment appointment) {

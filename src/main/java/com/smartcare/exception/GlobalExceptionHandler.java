@@ -1,5 +1,6 @@
 package com.smartcare.exception;
 
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -35,6 +36,15 @@ public class GlobalExceptionHandler {
         );
     }
 
+    // Handle DataIntegrity Violation
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<String> handleDataIntegrityViolation(
+            DataIntegrityViolationException ex) {
+
+        return ResponseEntity
+                .status(HttpStatus.CONFLICT)
+                .body("This doctor slot is already booked. Please select another slot.");
+    }
 
     // Handle validation errors
     @ExceptionHandler(MethodArgumentNotValidException.class)

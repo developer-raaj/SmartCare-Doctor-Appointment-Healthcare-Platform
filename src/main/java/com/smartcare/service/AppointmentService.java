@@ -3,6 +3,8 @@ package com.smartcare.service;
 import com.smartcare.dto.AppointmentRequest;
 import com.smartcare.dto.AppointmentResponse;
 import com.smartcare.enums.AppointmentStatus;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -23,12 +25,13 @@ public interface AppointmentService {
 
     AppointmentResponse completeAppointment(Long appointmentId);
 
-    List<AppointmentResponse> searchAppointments(
+    Page<AppointmentResponse> searchAppointments(
             Long patientId,
             Long doctorId,
             AppointmentStatus status,
-            LocalDate date
+            LocalDate date,
+            Pageable pageable
     );
 
-    List<AppointmentResponse> getAllAppointments();
+    Page<AppointmentResponse> getAllAppointments(Pageable pageable);
 }

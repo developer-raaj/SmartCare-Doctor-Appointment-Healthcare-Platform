@@ -6,6 +6,10 @@ import com.smartcare.enums.AppointmentStatus;
 import com.smartcare.service.AppointmentService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.web.PageableDefault;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -99,36 +103,48 @@ public class AppointmentController {
         return ResponseEntity.ok(response);
     }
 
-    // Search appointments
+
+    // Search appointments with pagination and sorting
     @GetMapping("/search")
-    public ResponseEntity<List<AppointmentResponse>> searchAppointments(
+    public ResponseEntity<Page<AppointmentResponse>> searchAppointments(
 
             @RequestParam(required = false) Long patientId,
 
             @RequestParam(required = false) Long doctorId,
 
-            @RequestParam(required = false) AppointmentStatus status,
+            @RequestParam(required = false)
+            AppointmentStatus status,
 
             @RequestParam(required = false)
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
-            LocalDate date) {
+            LocalDate date,
 
-        return ResponseEntity.ok(
+            Pageable pageable) {
+
+        Page<AppointmentResponse> appointments =
                 appointmentService.searchAppointments(
                         patientId,
                         doctorId,
                         status,
-                        date
-                )
-        );
+                        date,
+                        pageable
+                );
+
+        return ResponseEntity.ok(appointments);
     }
 
-    // Get all appointments
+
+    // Get all appointments in pages
     @GetMapping
-    public ResponseEntity<List<AppointmentResponse>> getAllAppointments() {
+    public ResponseEntity<Page<AppointmentResponse>> getAllAppointments(
+
+            @PageableDefault(
+                    page = 0,
+                    size = 10)
+                    Pageable pageable) {
 
         return ResponseEntity.ok(
-                appointmentService.getAllAppointments()
+                appointmentService.getAllAppointments(pageable)
         );
     }
 }
