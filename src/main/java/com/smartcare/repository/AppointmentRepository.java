@@ -3,8 +3,11 @@ package com.smartcare.repository;
 import com.smartcare.entity.Appointment;
 import com.smartcare.enums.AppointmentStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 
@@ -17,12 +20,37 @@ public interface AppointmentRepository extends JpaRepository<Appointment, Long> 
 
     List<Appointment> findByDoctorId(Long doctorId);
 
+    List<Appointment> findByStatus(AppointmentStatus status);
+
+    List<Appointment> findByAppointmentDate(LocalDate date);
+
+    List<Appointment> findByPatientIdAndDoctorId(
+            Long patientId, Long doctorId);
+
     List<Appointment> findByPatientIdAndStatus(
             Long patientId, AppointmentStatus status);
 
     List<Appointment> findByDoctorIdAndStatus(
             Long doctorId, AppointmentStatus status);
 
+    List<Appointment> findByAppointmentDateAndStatus(
+            LocalDate date, AppointmentStatus status);
+
     boolean existsByDoctorSlotId(Long doctorSlotId);
+
+    @Query("""
+    SELECT a FROM Appointment a
+    WHERE (:patientId IS NULL OR a.patient.id = :patientId)
+    AND (:doctorId IS NULL OR a.doctor.id = :doctorId)
+    AND (:status IS NULL OR a.status = :status)
+    AND (:date IS NULL OR a.appointmentDate = :date)
+    """)
+    List<Appointment> searchAppointments(
+            @Param("patientId") Long patientId,
+            @Param("doctorId") Long doctorId,
+            @Param("status") AppointmentStatus status,
+            @Param("date") LocalDate date
+    );
+
 
 }

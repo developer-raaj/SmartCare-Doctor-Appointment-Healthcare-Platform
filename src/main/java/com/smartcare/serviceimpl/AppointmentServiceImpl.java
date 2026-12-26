@@ -1,0 +1,310 @@
+package com.smartcare.serviceimpl;
+
+import com.smartcare.dto.AppointmentRequest;
+import com.smartcare.dto.AppointmentResponse;
+import com.smartcare.entity.Appointment;
+import com.smartcare.entity.Doctor;
+import com.smartcare.entity.DoctorSlot;
+import com.smartcare.entity.Patient;
+import com.smartcare.enums.AppointmentStatus;
+import com.smartcare.enums.DoctorApprovalStatus;
+import com.smartcare.enums.SlotStatus;
+import com.smartcare.exception.BusinessException;
+import com.smartcare.exception.ResourceNotFoundException;
+import com.smartcare.repository.AppointmentRepository;
+import com.smartcare.repository.DoctorRepository;
+import com.smartcare.repository.DoctorSlotRepository;
+import com.smartcare.repository.PatientRepository;
+import com.smartcare.service.AppointmentService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDate;
+import java.util.List;
+import java.util.UUID;
+
+@Service
+@RequiredArgsConstructor
+public class AppointmentServiceImpl implements AppointmentService {
+
+    private final AppointmentRepository appointmentRepository;
+    private final PatientRepository patientRepository;
+    private final DoctorRepository doctorRepository;
+    private final DoctorSlotRepository doctorSlotRepository;
+
+    @Override
+    @Transactional
+    public AppointmentResponse bookAppointment(AppointmentRequest request) {
+
+        // 1. Validate patient
+        Patient patient = patientRepository.findById(request.getPatientId())
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("Patient not found"));
+
+        // 2. Validate doctor
+        Doctor doctor = doctorRepository.findById(request.getDoctorId())
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("Doctor not found"));
+
+        // 3. Check doctor approval
+        if (doctor.getApprovalStatus() != DoctorApprovalStatus.APPROVED) {
+            throw new BusinessException("Doctor is not approved");
+        }
+
+        // 4. Validate doctor slot
+        DoctorSlot slot = doctorSlotRepository.findById(request.getDoctorSlotId())
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("Doctor slot not found"));
+
+        // 5. Check slot belongs to selected doctor
+        if (!slot.getDoctor().getId().equals(doctor.getId())) {
+            throw new BusinessException(
+                    "Selected slot does not belong to this doctor");
+        }
+
+        // 6. Check slot availability
+        if (slot.getStatus() != SlotStatus.AVAILABLE) {
+            throw new BusinessException("Selected slot is not available");
+        }
+
+        // 7. Prevent duplicate booking
+        if (appointmentRepository.existsByDoctorSlotId(slot.getId())) {
+            throw new BusinessException("This slot is already booked");
+        }
+
+        // 8. Create appointment
+        Appointment appointment = new Appointment();
+
+        appointment.setAppointmentNumber(
+                "APT-" + UUID.randomUUID().toString()
+                        .substring(0, 8).toUpperCase());
+
+        appointment.setPatient(patient);
+        appointment.setDoctor(doctor);
+        appointment.setDoctorSlot(slot);
+        appointment.setAppointmentDate(slot.getSlotDate());
+        appointment.setConsultationFee(doctor.getConsultationFee());
+        appointment.setReason(request.getReason());
+        appointment.setStatus(AppointmentStatus.PENDING);
+
+        // 9. Save appointment
+        Appointment savedAppointment =
+                appointmentRepository.save(appointment);
+
+        // 10. Update slot status
+        slot.setStatus(SlotStatus.BOOKED);
+        doctorSlotRepository.save(slot);
+
+        // 11. Return response
+        return mapToResponse(savedAppointment);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public AppointmentResponse getAppointmentById(Long appointmentId) {
+
+        Appointment appointment = appointmentRepository
+                .findById(appointmentId)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("Appointment not found with ID: "
+                                + appointmentId));
+
+        return mapToResponse(appointment);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<AppointmentResponse> getPatientAppointments(Long patientId) {
+
+        // Check whether patient exists
+        patientRepository.findById(patientId)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("Patient not found with ID: " + patientId));
+
+        // Fetch patient's appointments
+        List<Appointment> appointments =
+                appointmentRepository.findByPatientId(patientId);
+
+        // Convert entities into response DTOs
+        return appointments.stream()
+                .map(this::mapToResponse)
+                .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<AppointmentResponse> getDoctorAppointments(Long doctorId) {
+
+        // Check whether doctor exists
+        doctorRepository.findById(doctorId)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("Doctor not found with ID: " + doctorId));
+
+        // Fetch doctor's appointments
+        List<Appointment> appointments =
+                appointmentRepository.findByDoctorId(doctorId);
+
+        // Convert entities into response DTOs
+        return appointments.stream()
+                .map(this::mapToResponse)
+                .toList();
+    }
+
+    @Override
+    @Transactional
+    public AppointmentResponse cancelAppointment(Long appointmentId) {
+
+        // Find appointment
+        Appointment appointment = appointmentRepository
+                .findById(appointmentId)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException(
+                                "Appointment not found with ID: " + appointmentId));
+
+        // Check appointment status
+        if (appointment.getStatus() == AppointmentStatus.CANCELLED) {
+            throw new BusinessException("Appointment is already cancelled");
+        }
+
+        if (appointment.getStatus() == AppointmentStatus.COMPLETED) {
+            throw new BusinessException("Completed appointment cannot be cancelled");
+        }
+
+        // Cancel appointment
+        appointment.setStatus(AppointmentStatus.CANCELLED);
+
+        // Make doctor slot available again
+        DoctorSlot slot = appointment.getDoctorSlot();
+        slot.setStatus(SlotStatus.AVAILABLE);
+
+        // Save changes
+        doctorSlotRepository.save(slot);
+
+        Appointment updatedAppointment =
+                appointmentRepository.save(appointment);
+
+        return mapToResponse(updatedAppointment);
+    }
+
+    @Override
+    @Transactional
+    public AppointmentResponse confirmAppointment(Long appointmentId) {
+
+        // Find appointment
+        Appointment appointment = appointmentRepository
+                .findById(appointmentId)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException(
+                                "Appointment not found with ID: " + appointmentId));
+
+        // Check appointment status
+        if (appointment.getStatus() != AppointmentStatus.PENDING) {
+            throw new BusinessException(
+                    "Only pending appointments can be confirmed");
+        }
+
+        // Confirm appointment
+        appointment.setStatus(AppointmentStatus.CONFIRMED);
+
+        // Save updated appointment
+        Appointment updatedAppointment =
+                appointmentRepository.save(appointment);
+
+        return mapToResponse(updatedAppointment);
+    }
+
+    @Override
+    @Transactional
+    public AppointmentResponse completeAppointment(Long appointmentId) {
+
+        // Find appointment
+        Appointment appointment = appointmentRepository
+                .findById(appointmentId)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException(
+                                "Appointment not found with ID: " + appointmentId));
+
+        // Check appointment status
+        if (appointment.getStatus() != AppointmentStatus.CONFIRMED) {
+            throw new BusinessException(
+                    "Only confirmed appointments can be completed");
+        }
+
+        // Update appointment status
+        appointment.setStatus(AppointmentStatus.COMPLETED);
+
+        // Save updated appointment
+        Appointment updatedAppointment =
+                appointmentRepository.save(appointment);
+
+        return mapToResponse(updatedAppointment);
+    }
+
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<AppointmentResponse> searchAppointments(
+            Long patientId,
+            Long doctorId,
+            AppointmentStatus status,
+            LocalDate date) {
+
+        List<Appointment> appointments =
+                appointmentRepository.searchAppointments(
+                        patientId,
+                        doctorId,
+                        status,
+                        date
+                );
+
+        return appointments.stream()
+                .map(this::mapToResponse)
+                .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<AppointmentResponse> getAllAppointments(){
+        List<Appointment> appointments =
+                appointmentRepository.findAll();
+
+        return appointments.stream()
+                .map(this::mapToResponse)
+                .toList();
+    }
+
+    private AppointmentResponse mapToResponse(Appointment appointment) {
+
+        AppointmentResponse response = new AppointmentResponse();
+
+        response.setId(appointment.getId());
+        response.setAppointmentNumber(
+                appointment.getAppointmentNumber());
+
+        response.setPatientId(
+                appointment.getPatient().getId());
+        response.setPatientName(
+                appointment.getPatient().getUser().getName());
+
+        response.setDoctorId(
+                appointment.getDoctor().getId());
+        response.setDoctorName(
+                appointment.getDoctor().getUser().getName());
+
+        response.setDoctorSlotId(
+                appointment.getDoctorSlot().getId());
+
+        response.setAppointmentDate(
+                appointment.getAppointmentDate());
+
+        response.setConsultationFee(
+                appointment.getConsultationFee());
+
+        response.setStatus(appointment.getStatus());
+        response.setReason(appointment.getReason());
+        response.setCreatedAt(appointment.getCreatedAt());
+
+        return response;
+    }
+}
