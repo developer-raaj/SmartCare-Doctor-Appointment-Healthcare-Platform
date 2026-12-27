@@ -2,13 +2,13 @@ package com.smartcare.controller;
 
 import com.smartcare.dto.AppointmentRequest;
 import com.smartcare.dto.AppointmentResponse;
+import com.smartcare.dto.RescheduleAppointmentRequest;
 import com.smartcare.enums.AppointmentStatus;
 import com.smartcare.service.AppointmentService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
-import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
@@ -133,7 +133,6 @@ public class AppointmentController {
         return ResponseEntity.ok(appointments);
     }
 
-
     // Get all appointments in pages
     @GetMapping
     public ResponseEntity<Page<AppointmentResponse>> getAllAppointments(
@@ -146,5 +145,39 @@ public class AppointmentController {
         return ResponseEntity.ok(
                 appointmentService.getAllAppointments(pageable)
         );
+    }
+
+    // Get Patient Cancellation history
+    @GetMapping("/patient/{patientId}/cancelled")
+    public ResponseEntity<List<AppointmentResponse>> getPatientCancelledAppointments(
+            @PathVariable Long patientId) {
+
+        List<AppointmentResponse> appointments =
+                appointmentService.getPatientCancelledAppointments(patientId);
+
+        return ResponseEntity.ok(appointments);
+    }
+
+    // Get Doctor Cancellation history
+    @GetMapping("/doctor/{doctorId}/cancelled")
+    public ResponseEntity<List<AppointmentResponse>> getDoctorCancelledAppointments(
+            @PathVariable Long doctorId) {
+
+        List<AppointmentResponse> appointments =
+                appointmentService.getDoctorCancelledAppointments(doctorId);
+
+        return ResponseEntity.ok(appointments);
+    }
+
+    // Rescheduling the appointment
+    @PutMapping("/{appointmentId}/reschedule")
+    public ResponseEntity<AppointmentResponse> rescheduleAppointment(
+            @PathVariable Long appointmentId,
+            @Valid @RequestBody RescheduleAppointmentRequest request) {
+
+        AppointmentResponse response =
+                appointmentService.rescheduleAppointment(appointmentId, request);
+
+        return ResponseEntity.ok(response);
     }
 }

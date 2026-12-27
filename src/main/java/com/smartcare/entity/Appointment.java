@@ -11,14 +11,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "appointments",
-        uniqueConstraints = {
-                @UniqueConstraint(
-                        name = "uk_appointment_doctor_slot",
-                        columnNames = {"doctor_slot_id"}
-                )
-        }
-)
+@Table(name = "appointments")
 @Getter
 @Setter
 @NoArgsConstructor
@@ -39,8 +32,8 @@ public class Appointment {
     @JoinColumn(name = "doctor_id", nullable = false)
     private Doctor doctor;
 
-    @OneToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "doctor_slot_id", nullable = false, unique = true)
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "doctor_slot_id", nullable = false)
     private DoctorSlot doctorSlot;
 
     @Column(nullable = false)

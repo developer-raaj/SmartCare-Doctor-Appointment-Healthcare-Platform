@@ -2,6 +2,7 @@ package com.smartcare.serviceimpl;
 
 import com.smartcare.dto.AppointmentRequest;
 import com.smartcare.dto.AppointmentResponse;
+import com.smartcare.dto.RescheduleAppointmentRequest;
 import com.smartcare.entity.Appointment;
 import com.smartcare.entity.Doctor;
 import com.smartcare.entity.DoctorSlot;
@@ -88,7 +89,13 @@ public class AppointmentServiceImpl implements AppointmentService {
         }
 
         // 9. Prevent duplicate booking
-        if (appointmentRepository.existsByDoctorSlotId(slot.getId())) {
+        if (appointmentRepository.findByDoctorSlotIdAndStatus(
+                slot.getId(), AppointmentStatus.PENDING
+        ).isPresent()
+                || appointmentRepository.findByDoctorSlotIdAndStatus(
+                slot.getId(), AppointmentStatus.CONFIRMED
+        ).isPresent()) {
+
             throw new BusinessException("This slot is already booked");
         }
 
@@ -286,6 +293,150 @@ public class AppointmentServiceImpl implements AppointmentService {
 
         return appointmentRepository.findAll(pageable)
                 .map(this::mapToResponse);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<AppointmentResponse> getPatientCancelledAppointments(Long patientId) {
+
+        // Check whether patient exists
+        patientRepository.findById(patientId)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException(
+                                "Patient not found with ID: " + patientId));
+
+        // Fetch cancelled appointments
+        List<Appointment> appointments =
+                appointmentRepository.findByPatientIdAndStatus(
+                        patientId,
+                        AppointmentStatus.CANCELLED
+                );
+
+        return appointments.stream()
+                .map(this::mapToResponse)
+                .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<AppointmentResponse> getDoctorCancelledAppointments(Long doctorId) {
+
+        // Check whether doctor exists
+        doctorRepository.findById(doctorId)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException(
+                                "Doctor not found with ID: " + doctorId));
+
+        // Fetch cancelled appointments
+        List<Appointment> appointments =
+                appointmentRepository.findByDoctorIdAndStatus(
+                        doctorId,
+                        AppointmentStatus.CANCELLED
+                );
+
+        return appointments.stream()
+                .map(this::mapToResponse)
+                .toList();
+    }
+
+    @Override
+    @Transactional
+    public AppointmentResponse rescheduleAppointment(
+            Long appointmentId,
+            RescheduleAppointmentRequest request) {
+
+        // 1. Find existing appointment
+        Appointment appointment = appointmentRepository.findById(appointmentId)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("Appointment not found"));
+
+        // 2. Prevent rescheduling cancelled appointments
+        if (appointment.getStatus() == AppointmentStatus.CANCELLED) {
+            throw new BusinessException(
+                    "Cancelled appointment cannot be rescheduled");
+        }
+
+        // 3. Prevent rescheduling completed appointments
+        if (appointment.getStatus() == AppointmentStatus.COMPLETED) {
+            throw new BusinessException(
+                    "Completed appointment cannot be rescheduled");
+        }
+
+        // 4. Get new doctor slot with database lock
+        DoctorSlot newSlot = doctorSlotRepository
+                .findByIdForUpdate(request.getNewDoctorSlotId())
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("New doctor slot not found"));
+
+        // 5. Prevent rescheduling to the same slot
+        if (appointment.getDoctorSlot().getId()
+                .equals(newSlot.getId())) {
+
+            throw new BusinessException(
+                    "Appointment is already booked for this slot");
+        }
+
+        // 6. Prevent booking for past dates
+        if (newSlot.getSlotDate().isBefore(LocalDate.now())) {
+            throw new BusinessException(
+                    "Cannot reschedule appointment to a past date");
+        }
+
+        // 7. Prevent booking for past time slots
+        if (newSlot.getSlotDate().isEqual(LocalDate.now())
+                && !newSlot.getStartTime().isAfter(LocalTime.now())) {
+
+            throw new BusinessException(
+                    "Cannot reschedule appointment to a past time slot");
+        }
+
+        // 8. Check new slot belongs to the same doctor
+        if (!newSlot.getDoctor().getId()
+                .equals(appointment.getDoctor().getId())) {
+
+            throw new BusinessException(
+                    "Selected slot does not belong to the appointment doctor");
+        }
+
+        // 9. Check new slot availability
+        if (newSlot.getStatus() != SlotStatus.AVAILABLE) {
+            throw new BusinessException(
+                    "Selected slot is not available");
+        }
+
+        // 10. Check duplicate active booking
+        if (appointmentRepository.findByDoctorSlotIdAndStatus(
+                newSlot.getId(), AppointmentStatus.PENDING).isPresent()
+                || appointmentRepository.findByDoctorSlotIdAndStatus(
+                newSlot.getId(), AppointmentStatus.CONFIRMED).isPresent()) {
+
+            throw new BusinessException(
+                    "Selected slot is already booked");
+        }
+
+        // 11. Get old slot
+        DoctorSlot oldSlot = appointment.getDoctorSlot();
+
+        // 12. Restore old slot availability
+        oldSlot.setStatus(SlotStatus.AVAILABLE);
+
+        doctorSlotRepository.save(oldSlot);
+
+        // 13. Assign new slot
+        appointment.setDoctorSlot(newSlot);
+        appointment.setAppointmentDate(newSlot.getSlotDate());
+
+        // 14. Update new slot status
+        newSlot.setStatus(SlotStatus.BOOKED);
+
+        doctorSlotRepository.save(newSlot);
+
+        // 15. Save updated appointment
+        Appointment updatedAppointment =
+                appointmentRepository.save(appointment);
+
+        // 16. Return response
+        return mapToResponse(updatedAppointment);
     }
 
     private AppointmentResponse mapToResponse(Appointment appointment) {

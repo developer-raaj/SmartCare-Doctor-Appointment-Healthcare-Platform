@@ -13,4 +13,6 @@ public interface DoctorService {
     List<Doctor> getAllDoctors();
 
     void deleteDoctor(Long id);
+
+    Doctor approveDoctor(Long doctorId);
 }

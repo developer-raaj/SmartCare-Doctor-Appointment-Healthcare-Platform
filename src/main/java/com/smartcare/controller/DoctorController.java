@@ -45,4 +45,10 @@ public class DoctorController {
 
         return "Doctor deleted successfully";
     }
+
+    // Approve Doctor
+    @PutMapping("/{doctorId}/approve")
+    public Doctor approveDoctor(@PathVariable Long doctorId) {
+        return doctorService.approveDoctor(doctorId);
+    }
 }

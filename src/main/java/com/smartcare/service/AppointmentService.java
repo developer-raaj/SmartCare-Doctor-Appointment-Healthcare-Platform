@@ -2,6 +2,7 @@ package com.smartcare.service;
 
 import com.smartcare.dto.AppointmentRequest;
 import com.smartcare.dto.AppointmentResponse;
+import com.smartcare.dto.RescheduleAppointmentRequest;
 import com.smartcare.enums.AppointmentStatus;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -34,4 +35,13 @@ public interface AppointmentService {
     );
 
     Page<AppointmentResponse> getAllAppointments(Pageable pageable);
+
+    List<AppointmentResponse> getPatientCancelledAppointments(Long patientId);
+
+    List<AppointmentResponse> getDoctorCancelledAppointments(Long doctorId);
+
+    AppointmentResponse rescheduleAppointment(
+            Long appointmentId,
+            RescheduleAppointmentRequest request
+    );
 }
