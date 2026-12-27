@@ -45,6 +45,30 @@ public interface AppointmentRepository extends JpaRepository<Appointment, Long> 
 
     boolean existsByDoctorSlotId(Long doctorSlotId);
 
+    List<Appointment> findByDoctorIdAndAppointmentDate(
+            Long doctorId,
+            LocalDate appointmentDate
+    );
+
+    List<Appointment> findByDoctorIdAndAppointmentDateAfter(
+            Long doctorId,
+            LocalDate appointmentDate
+    );
+
+    long countByDoctorIdAndStatus(Long doctorId, AppointmentStatus status);
+
+    List<Appointment> findByPatientIdAndAppointmentDate(
+            Long patientId,
+            LocalDate appointmentDate
+    );
+
+    List<Appointment> findByPatientIdAndAppointmentDateAfter(
+            Long patientId,
+            LocalDate appointmentDate
+    );
+
+    long countByPatientIdAndStatus(Long patientId, AppointmentStatus status);
+
     @Query("""
     SELECT a FROM Appointment a
     WHERE (:patientId IS NULL OR a.patient.id = :patientId)

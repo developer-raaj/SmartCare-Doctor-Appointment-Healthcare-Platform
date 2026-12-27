@@ -1,8 +1,6 @@
 package com.smartcare.controller;
 
-import com.smartcare.dto.AppointmentRequest;
-import com.smartcare.dto.AppointmentResponse;
-import com.smartcare.dto.RescheduleAppointmentRequest;
+import com.smartcare.dto.*;
 import com.smartcare.enums.AppointmentStatus;
 import com.smartcare.service.AppointmentService;
 import jakarta.validation.Valid;
@@ -179,5 +177,69 @@ public class AppointmentController {
                 appointmentService.rescheduleAppointment(appointmentId, request);
 
         return ResponseEntity.ok(response);
+    }
+
+    // Get today's doctor appointments
+    @GetMapping("/doctor/{doctorId}/today")
+    public List<AppointmentResponse> getTodayAppointmentsByDoctor(
+            @PathVariable Long doctorId) {
+
+        return appointmentService.getTodayAppointmentsByDoctor(doctorId);
+    }
+
+    // Get upcoming doctor appointments
+    @GetMapping("/doctor/{doctorId}/upcoming")
+    public List<AppointmentResponse> getUpcomingAppointmentsByDoctor(
+            @PathVariable Long doctorId) {
+
+        return appointmentService.getUpcomingAppointmentsByDoctor(doctorId);
+    }
+
+    // Get count of doctor appointments
+    @GetMapping("/doctor/{doctorId}/counts")
+    public DoctorAppointmentCountResponse getDoctorAppointmentCounts(
+            @PathVariable Long doctorId) {
+
+        return appointmentService.getDoctorAppointmentCounts(doctorId);
+    }
+
+    // Get doctor dashboard
+    @GetMapping("/doctor/{doctorId}/dashboard")
+    public DoctorDashboardResponse getDoctorDashboard(
+            @PathVariable Long doctorId) {
+
+        return appointmentService.getDoctorDashboard(doctorId);
+    }
+
+    // Get today's patient appointments
+    @GetMapping("/patient/{patientId}/today")
+    public List<AppointmentResponse> getTodayAppointmentsByPatient(
+            @PathVariable Long patientId) {
+
+        return appointmentService.getTodayAppointmentsByPatient(patientId);
+    }
+
+    // Get upcoming patient appointments
+    @GetMapping("/patient/{patientId}/upcoming")
+    public List<AppointmentResponse> getUpcomingAppointmentsByPatient(
+            @PathVariable Long patientId) {
+
+        return appointmentService.getUpcomingAppointmentsByPatient(patientId);
+    }
+
+    // Get count of patient appointments
+    @GetMapping("/patient/{patientId}/counts")
+    public PatientAppointmentCountResponse getPatientAppointmentCounts(
+            @PathVariable Long patientId) {
+
+        return appointmentService.getPatientAppointmentCounts(patientId);
+    }
+
+    // Get patients dashboard
+    @GetMapping("/patient/{patientId}/dashboard")
+    public PatientDashboardResponse getPatientDashboard(
+            @PathVariable Long patientId) {
+
+        return appointmentService.getPatientDashboard(patientId);
     }
 }

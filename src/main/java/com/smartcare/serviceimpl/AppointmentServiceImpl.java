@@ -1,8 +1,6 @@
 package com.smartcare.serviceimpl;
 
-import com.smartcare.dto.AppointmentRequest;
-import com.smartcare.dto.AppointmentResponse;
-import com.smartcare.dto.RescheduleAppointmentRequest;
+import com.smartcare.dto.*;
 import com.smartcare.entity.Appointment;
 import com.smartcare.entity.Doctor;
 import com.smartcare.entity.DoctorSlot;
@@ -437,6 +435,185 @@ public class AppointmentServiceImpl implements AppointmentService {
 
         // 16. Return response
         return mapToResponse(updatedAppointment);
+    }
+
+    @Override
+    public List<AppointmentResponse> getTodayAppointmentsByDoctor(Long doctorId) {
+
+        List<Appointment> appointments =
+                appointmentRepository.findByDoctorIdAndAppointmentDate(
+                        doctorId, LocalDate.now()
+                );
+
+        return appointments.stream()
+                .map(this::mapToResponse)
+                .toList();
+    }
+
+    @Override
+    public List<AppointmentResponse> getUpcomingAppointmentsByDoctor(Long doctorId) {
+
+        List<Appointment> appointments =
+                appointmentRepository.findByDoctorIdAndAppointmentDateAfter(
+                        doctorId, LocalDate.now()
+                );
+
+        return appointments.stream()
+                .map(this::mapToResponse)
+                .toList();
+    }
+
+    @Override
+    public DoctorAppointmentCountResponse getDoctorAppointmentCounts(Long doctorId) {
+
+        DoctorAppointmentCountResponse response = new DoctorAppointmentCountResponse();
+
+        long pending = appointmentRepository.countByDoctorIdAndStatus(
+                doctorId, AppointmentStatus.PENDING);
+
+        long confirmed = appointmentRepository.countByDoctorIdAndStatus(
+                doctorId, AppointmentStatus.CONFIRMED);
+
+        long completed = appointmentRepository.countByDoctorIdAndStatus(
+                doctorId, AppointmentStatus.COMPLETED);
+
+        long cancelled = appointmentRepository.countByDoctorIdAndStatus(
+                doctorId, AppointmentStatus.CANCELLED);
+
+        response.setPending(pending);
+        response.setConfirmed(confirmed);
+        response.setCompleted(completed);
+        response.setCancelled(cancelled);
+        response.setTotal(pending + confirmed + completed + cancelled);
+
+        return response;
+    }
+
+    @Override
+    public DoctorDashboardResponse getDoctorDashboard(Long doctorId) {
+
+        DoctorDashboardResponse response = new DoctorDashboardResponse();
+
+        long pending = appointmentRepository.countByDoctorIdAndStatus(
+                doctorId, AppointmentStatus.PENDING);
+
+        long confirmed = appointmentRepository.countByDoctorIdAndStatus(
+                doctorId, AppointmentStatus.CONFIRMED);
+
+        long completed = appointmentRepository.countByDoctorIdAndStatus(
+                doctorId, AppointmentStatus.COMPLETED);
+
+        long cancelled = appointmentRepository.countByDoctorIdAndStatus(
+                doctorId, AppointmentStatus.CANCELLED);
+
+        long today = appointmentRepository
+                .findByDoctorIdAndAppointmentDate(
+                        doctorId, LocalDate.now()).size();
+
+        long upcoming = appointmentRepository
+                .findByDoctorIdAndAppointmentDateAfter(
+                        doctorId, LocalDate.now()).size();
+
+        response.setTotalAppointments(pending + confirmed + completed + cancelled);
+        response.setTodayAppointments(today);
+        response.setUpcomingAppointments(upcoming);
+
+        response.setPendingAppointments(pending);
+        response.setConfirmedAppointments(confirmed);
+        response.setCompletedAppointments(completed);
+        response.setCancelledAppointments(cancelled);
+
+        return response;
+    }
+
+    @Override
+    public List<AppointmentResponse> getTodayAppointmentsByPatient(Long patientId) {
+
+        List<Appointment> appointments =
+                appointmentRepository.findByPatientIdAndAppointmentDate(
+                        patientId, LocalDate.now()
+                );
+
+        return appointments.stream()
+                .map(this::mapToResponse)
+                .toList();
+    }
+
+    @Override
+    public List<AppointmentResponse> getUpcomingAppointmentsByPatient(Long patientId) {
+
+        List<Appointment> appointments =
+                appointmentRepository.findByPatientIdAndAppointmentDateAfter(
+                        patientId, LocalDate.now()
+                );
+
+        return appointments.stream()
+                .map(this::mapToResponse)
+                .toList();
+    }
+
+    @Override
+    public PatientAppointmentCountResponse getPatientAppointmentCounts(Long patientId) {
+
+        PatientAppointmentCountResponse response =
+                new PatientAppointmentCountResponse();
+
+        long pending = appointmentRepository.countByPatientIdAndStatus(
+                patientId, AppointmentStatus.PENDING);
+
+        long confirmed = appointmentRepository.countByPatientIdAndStatus(
+                patientId, AppointmentStatus.CONFIRMED);
+
+        long completed = appointmentRepository.countByPatientIdAndStatus(
+                patientId, AppointmentStatus.COMPLETED);
+
+        long cancelled = appointmentRepository.countByPatientIdAndStatus(
+                patientId, AppointmentStatus.CANCELLED);
+
+        response.setPending(pending);
+        response.setConfirmed(confirmed);
+        response.setCompleted(completed);
+        response.setCancelled(cancelled);
+        response.setTotal(pending + confirmed + completed + cancelled);
+
+        return response;
+    }
+
+    @Override
+    public PatientDashboardResponse getPatientDashboard(Long patientId) {
+
+        PatientDashboardResponse response = new PatientDashboardResponse();
+
+        long pending = appointmentRepository.countByPatientIdAndStatus(
+                patientId, AppointmentStatus.PENDING);
+
+        long confirmed = appointmentRepository.countByPatientIdAndStatus(
+                patientId, AppointmentStatus.CONFIRMED);
+
+        long completed = appointmentRepository.countByPatientIdAndStatus(
+                patientId, AppointmentStatus.COMPLETED);
+
+        long cancelled = appointmentRepository.countByPatientIdAndStatus(
+                patientId, AppointmentStatus.CANCELLED);
+
+        long today = appointmentRepository
+                .findByPatientIdAndAppointmentDate(
+                        patientId, LocalDate.now()).size();
+
+        long upcoming = appointmentRepository
+                .findByPatientIdAndAppointmentDateAfter(
+                        patientId, LocalDate.now()).size();
+
+        response.setTotalAppointments(pending + confirmed + completed + cancelled);
+        response.setTodayAppointments(today);
+        response.setUpcomingAppointments(upcoming);
+
+        response.setPendingAppointments(pending);
+        response.setConfirmedAppointments(confirmed);
+        response.setCompletedAppointments(completed);
+        response.setCancelledAppointments(cancelled);
+
+        return response;
     }
 
     private AppointmentResponse mapToResponse(Appointment appointment) {
