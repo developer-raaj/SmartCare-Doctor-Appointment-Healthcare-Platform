@@ -7,6 +7,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.security.core.AuthenticationException;
 
 import java.time.LocalDateTime;
 import java.util.HashMap;
@@ -103,5 +104,16 @@ public class GlobalExceptionHandler {
         response.put("message", message);
 
         return new ResponseEntity<>(response, status);
+    }
+
+    // Handle login authentication failures
+    @ExceptionHandler(AuthenticationException.class)
+    public ResponseEntity<Map<String, Object>> handleAuthenticationException(
+            AuthenticationException ex) {
+
+        return buildResponse(
+                HttpStatus.UNAUTHORIZED,
+                "Invalid email or password"
+        );
     }
 }

@@ -24,8 +24,12 @@ application.yml
 application-*.properties
 application-*.yml
 
+# Local configuration
+application-local.properties
+
 ### IntelliJ IDEA ###
 .idea
+.idea/
 *.iws
 *.iml
 *.ipr
