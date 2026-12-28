@@ -48,7 +48,7 @@ public class PatientServiceImpl implements PatientService {
 
     @Override
     public Patient getPatientById(Long id) {
-        return patientRepository.findById(id)
+        return patientRepository.findPatientWithUserById(id)
                 .orElseThrow(() -> new RuntimeException("Patient Not Found With Id: "+ id));
     }
 

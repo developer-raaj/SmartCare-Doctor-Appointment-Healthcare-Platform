@@ -7,6 +7,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
@@ -19,7 +20,8 @@ public class DoctorSlotController {
 
     private final DoctorSlotService doctorSlotService;
 
-    // Create doctor availability slot
+    // Create doctor availability slot - DOCTOR only
+    @PreAuthorize("hasRole('DOCTOR')")
     @PostMapping("/{doctorId}/slots")
     public ResponseEntity<DoctorSlotResponse> createSlot(
             @PathVariable Long doctorId,

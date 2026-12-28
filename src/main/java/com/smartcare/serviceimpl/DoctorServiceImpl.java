@@ -4,6 +4,7 @@ import com.smartcare.entity.Doctor;
 import com.smartcare.entity.Specialization;
 import com.smartcare.entity.User;
 import com.smartcare.enums.DoctorApprovalStatus;
+import com.smartcare.enums.Role;
 import com.smartcare.repository.DoctorRepository;
 import com.smartcare.repository.SpecializationRepository;
 import com.smartcare.repository.UserRepository;
@@ -31,14 +32,26 @@ public class DoctorServiceImpl implements DoctorService {
 
     @Override
     public Doctor saveDoctor(Doctor doctor) {
-        User user = userRepository.findById(5L)
+        User user = userRepository.findById(doctor.getUser().getId())
                 .orElseThrow(() -> new RuntimeException("User not found"));
 
-        Specialization specialization = specializationRepository.findById(1L)
+        Specialization specialization = specializationRepository.findById(doctor.getSpecialization().getId())
                 .orElseThrow(() -> new RuntimeException("Specialization not found"));
+
+        if (user.getRole() != Role.DOCTOR) {
+            throw new RuntimeException("User must have DOCTOR role");
+        }
+
+        if (doctorRepository.existsByUserId(user.getId())) {
+            throw new RuntimeException(
+                    "Doctor profile already exists for this user"
+            );
+        }
 
         doctor.setUser(user);
         doctor.setSpecialization(specialization);
+
+        doctor.setApprovalStatus(DoctorApprovalStatus.PENDING);
 
         return doctorRepository.save(doctor);
     }

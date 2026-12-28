@@ -3,6 +3,7 @@ package com.smartcare.controller;
 import com.smartcare.entity.Doctor;
 import com.smartcare.service.DoctorService;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.security.access.prepost.PreAuthorize;
 
 import java.util.List;
 
@@ -16,7 +17,8 @@ public class DoctorController {
         this.doctorService = doctorService;
     }
 
-    // Register Doctor
+    // Register Doctor - ADMIN only
+    @PreAuthorize("hasRole('ADMIN')")
     @PostMapping
     public Doctor saveDoctor(@RequestBody Doctor doctor) {
 
@@ -37,7 +39,8 @@ public class DoctorController {
         return doctorService.getDoctorById(id);
     }
 
-    // Delete Doctor
+    // Delete Doctor - ADMIN only
+    @PreAuthorize("hasRole('ADMIN')")
     @DeleteMapping("/{id}")
     public String deleteDoctor(@PathVariable Long id) {
 
@@ -46,7 +49,8 @@ public class DoctorController {
         return "Doctor deleted successfully";
     }
 
-    // Approve Doctor
+    // Approve Doctor - ADMIN only
+    @PreAuthorize("hasRole('ADMIN')")
     @PutMapping("/{doctorId}/approve")
     public Doctor approveDoctor(@PathVariable Long doctorId) {
         return doctorService.approveDoctor(doctorId);
