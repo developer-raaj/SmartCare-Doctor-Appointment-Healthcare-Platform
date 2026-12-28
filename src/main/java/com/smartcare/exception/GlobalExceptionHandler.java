@@ -1,8 +1,11 @@
 package com.smartcare.exception;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -15,6 +18,9 @@ import java.util.Map;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    private static final Logger log =
+            LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
     // Handle resource not found
     @ExceptionHandler(ResourceNotFoundException.class)
@@ -39,30 +45,36 @@ public class GlobalExceptionHandler {
 
     // Handle DataIntegrity Violation
     @ExceptionHandler(DataIntegrityViolationException.class)
-    public ResponseEntity<String> handleDataIntegrityViolation(
+    public ResponseEntity<Map<String, Object>> handleDataIntegrityViolation(
             DataIntegrityViolationException ex) {
 
-        return ResponseEntity
-                .status(HttpStatus.CONFLICT)
-                .body("This doctor slot is already booked. Please select another slot.");
+        return buildResponse(
+                HttpStatus.CONFLICT,
+                "This doctor slot is already booked. Please select another slot."
+        );
     }
 
     // Handle validation errors
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<Map<String, Object>> handleValidation(MethodArgumentNotValidException ex) {
 
-        String message = ex.getBindingResult()
-                .getFieldErrors()
-                .stream()
-                .findFirst()
-                .map(error -> error.getField() + ": "
-                        + error.getDefaultMessage())
-                .orElse("Invalid request data");
+        Map<String, String> errors = new HashMap<>();
 
-        return buildResponse(
-                HttpStatus.BAD_REQUEST,
-                message
+        ex.getBindingResult().getFieldErrors().forEach(error ->
+                errors.put(
+                        error.getField(),
+                        error.getDefaultMessage()
+                )
         );
+
+        Map<String, Object> response = new HashMap<>();
+        response.put("timestamp", LocalDateTime.now());
+        response.put("status", HttpStatus.BAD_REQUEST.value());
+        response.put("error", "Bad Request");
+        response.put("message", "Validation failed");
+        response.put("errors", errors);
+
+        return ResponseEntity.badRequest().body(response);
     }
 
     // Preserve HTTP status from ResponseStatusException
@@ -84,6 +96,8 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Map<String, Object>> handleGlobalException(
             Exception ex) {
+
+        log.error("Unexpected application error", ex);
 
         return buildResponse(
                 HttpStatus.INTERNAL_SERVER_ERROR,
@@ -134,6 +148,16 @@ public class GlobalExceptionHandler {
         return buildResponse(
                 HttpStatus.FORBIDDEN,
                 "You do not have permission to access this resource."
+        );
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<Map<String, Object>> handleInvalidJson(
+            HttpMessageNotReadableException ex) {
+
+        return buildResponse(
+                HttpStatus.BAD_REQUEST,
+                "Invalid JSON request body or incorrect data format."
         );
     }
 }
