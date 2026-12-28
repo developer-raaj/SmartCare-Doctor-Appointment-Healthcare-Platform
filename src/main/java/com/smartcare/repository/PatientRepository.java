@@ -13,4 +13,6 @@ public interface PatientRepository extends JpaRepository<Patient, Long> {
 
     @Query("SELECT p FROM Patient p JOIN FETCH p.user WHERE p.id = :id")
     Optional<Patient> findPatientWithUserById(@Param("id") Long id);
+
+    Optional<Patient> findByUserEmail(String email);
 }

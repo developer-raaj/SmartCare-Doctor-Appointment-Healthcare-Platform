@@ -18,6 +18,10 @@ import com.smartcare.service.AppointmentService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -40,9 +44,12 @@ public class AppointmentServiceImpl implements AppointmentService {
     public AppointmentResponse bookAppointment(AppointmentRequest request) {
 
         // 1. Validate patient
-        Patient patient = patientRepository.findById(request.getPatientId())
-                .orElseThrow(() ->
-                        new ResourceNotFoundException("Patient not found"));
+        Patient patient = getAuthenticatedPatient();
+
+        if (!patient.getId().equals(request.getPatientId())) {
+            throw new BusinessException(
+                    "You cannot book an appointment for another patient");
+        }
 
         // 2. Validate doctor
         Doctor doctor = doctorRepository.findById(request.getDoctorId())
@@ -128,12 +135,50 @@ public class AppointmentServiceImpl implements AppointmentService {
     @Transactional(readOnly = true)
     public AppointmentResponse getAppointmentById(Long appointmentId) {
 
+        // 1. Find appointment
         Appointment appointment = appointmentRepository
                 .findById(appointmentId)
                 .orElseThrow(() ->
-                        new ResourceNotFoundException("Appointment not found with ID: "
-                                + appointmentId));
+                        new ResourceNotFoundException(
+                                "Appointment not found with ID: " + appointmentId));
 
+        // 2. Get authenticated user
+        Authentication authentication =
+                SecurityContextHolder.getContext().getAuthentication();
+
+        String role = authentication.getAuthorities()
+                .stream()
+                .map(GrantedAuthority::getAuthority)
+                .findFirst()
+                .orElse("");
+
+        // 3. Validate patient ownership
+        if (role.equals("ROLE_PATIENT")) {
+
+            Patient authenticatedPatient = getAuthenticatedPatient();
+
+            if (!authenticatedPatient.getId()
+                    .equals(appointment.getPatient().getId())) {
+
+                throw new AccessDeniedException(
+                        "You are not authorized to view this appointment");
+            }
+        }
+
+        // 4. Validate doctor ownership
+        else if (role.equals("ROLE_DOCTOR")) {
+
+            Doctor authenticatedDoctor = getAuthenticatedDoctor();
+
+            if (!authenticatedDoctor.getId()
+                    .equals(appointment.getDoctor().getId())) {
+
+                throw new AccessDeniedException(
+                        "You are not authorized to view this appointment");
+            }
+        }
+
+        // 5. Return appointment
         return mapToResponse(appointment);
     }
 
@@ -141,16 +186,17 @@ public class AppointmentServiceImpl implements AppointmentService {
     @Transactional(readOnly = true)
     public List<AppointmentResponse> getPatientAppointments(Long patientId) {
 
-        // Check whether patient exists
+        // Verify patient exists
         patientRepository.findById(patientId)
                 .orElseThrow(() ->
-                        new ResourceNotFoundException("Patient not found with ID: " + patientId));
+                        new ResourceNotFoundException(
+                                "Patient not found with ID: " + patientId
+                        ));
 
         // Fetch patient's appointments
         List<Appointment> appointments =
                 appointmentRepository.findByPatientId(patientId);
 
-        // Convert entities into response DTOs
         return appointments.stream()
                 .map(this::mapToResponse)
                 .toList();
@@ -159,17 +205,17 @@ public class AppointmentServiceImpl implements AppointmentService {
     @Override
     @Transactional(readOnly = true)
     public List<AppointmentResponse> getDoctorAppointments(Long doctorId) {
-
-        // Check whether doctor exists
+        // Verify doctor exists
         doctorRepository.findById(doctorId)
                 .orElseThrow(() ->
-                        new ResourceNotFoundException("Doctor not found with ID: " + doctorId));
+                        new ResourceNotFoundException(
+                                "Doctor not found with ID: " + doctorId
+                        ));
 
         // Fetch doctor's appointments
         List<Appointment> appointments =
                 appointmentRepository.findByDoctorId(doctorId);
 
-        // Convert entities into response DTOs
         return appointments.stream()
                 .map(this::mapToResponse)
                 .toList();
@@ -185,6 +231,16 @@ public class AppointmentServiceImpl implements AppointmentService {
                 .orElseThrow(() ->
                         new ResourceNotFoundException(
                                 "Appointment not found with ID: " + appointmentId));
+
+        Patient authenticatedPatient = getAuthenticatedPatient();
+
+        if (!authenticatedPatient.getId()
+                .equals(appointment.getPatient().getId())) {
+
+            throw new AccessDeniedException(
+                    "You are not authorized to cancel this appointment"
+            );
+        }
 
         // Check appointment status
         if (appointment.getStatus() == AppointmentStatus.CANCELLED) {
@@ -215,32 +271,44 @@ public class AppointmentServiceImpl implements AppointmentService {
     @Transactional
     public AppointmentResponse confirmAppointment(Long appointmentId) {
 
-        // Find appointment
+        // 1. Find appointment
         Appointment appointment = appointmentRepository
                 .findById(appointmentId)
                 .orElseThrow(() ->
                         new ResourceNotFoundException(
                                 "Appointment not found with ID: " + appointmentId));
 
-        // Check appointment status
+        // 2. Get authenticated doctor
+        Doctor authenticatedDoctor = getAuthenticatedDoctor();
+
+        // 3. Validate doctor ownership
+        if (!authenticatedDoctor.getId()
+                .equals(appointment.getDoctor().getId())) {
+
+            throw new AccessDeniedException(
+                    "You are not authorized to confirm this appointment"
+            );
+        }
+
+        // 4. Check appointment status
         if (appointment.getStatus() != AppointmentStatus.PENDING) {
             throw new BusinessException(
                     "Only pending appointments can be confirmed");
         }
 
-        // Confirm appointment
+        // 5. Confirm appointment
         appointment.setStatus(AppointmentStatus.CONFIRMED);
 
-        // Save updated appointment
+        // 6. Save updated appointment
         Appointment updatedAppointment =
                 appointmentRepository.save(appointment);
 
         return mapToResponse(updatedAppointment);
     }
-
     @Override
     @Transactional
     public AppointmentResponse completeAppointment(Long appointmentId) {
+
 
         // Find appointment
         Appointment appointment = appointmentRepository
@@ -248,6 +316,16 @@ public class AppointmentServiceImpl implements AppointmentService {
                 .orElseThrow(() ->
                         new ResourceNotFoundException(
                                 "Appointment not found with ID: " + appointmentId));
+
+        Doctor authenticatedDoctor = getAuthenticatedDoctor();
+
+        if (!authenticatedDoctor.getId()
+                .equals(appointment.getDoctor().getId())) {
+
+            throw new AccessDeniedException(
+                    "You are not authorized to complete this appointment"
+            );
+        }
 
         // Check appointment status
         if (appointment.getStatus() != AppointmentStatus.CONFIRMED) {
@@ -296,6 +374,13 @@ public class AppointmentServiceImpl implements AppointmentService {
     @Override
     @Transactional(readOnly = true)
     public List<AppointmentResponse> getPatientCancelledAppointments(Long patientId) {
+        Patient authenticatedPatient = getAuthenticatedPatient();
+
+        if (!authenticatedPatient.getId().equals(patientId)) {
+            throw new AccessDeniedException(
+                    "You are not authorized to access another patient's appointments"
+            );
+        }
 
         // Check whether patient exists
         patientRepository.findById(patientId)
@@ -318,6 +403,13 @@ public class AppointmentServiceImpl implements AppointmentService {
     @Override
     @Transactional(readOnly = true)
     public List<AppointmentResponse> getDoctorCancelledAppointments(Long doctorId) {
+        Doctor authenticatedDoctor = getAuthenticatedDoctor();
+
+        if (!authenticatedDoctor.getId().equals(doctorId)) {
+            throw new AccessDeniedException(
+                    "You are not authorized to access another doctor's appointments"
+            );
+        }
 
         // Check whether doctor exists
         doctorRepository.findById(doctorId)
@@ -347,6 +439,16 @@ public class AppointmentServiceImpl implements AppointmentService {
         Appointment appointment = appointmentRepository.findById(appointmentId)
                 .orElseThrow(() ->
                         new ResourceNotFoundException("Appointment not found"));
+
+        Patient authenticatedPatient = getAuthenticatedPatient();
+
+        if (!authenticatedPatient.getId()
+                .equals(appointment.getPatient().getId())) {
+
+            throw new AccessDeniedException(
+                    "You are not authorized to reschedule this appointment"
+            );
+        }
 
         // 2. Prevent rescheduling cancelled appointments
         if (appointment.getStatus() == AppointmentStatus.CANCELLED) {
@@ -439,6 +541,13 @@ public class AppointmentServiceImpl implements AppointmentService {
 
     @Override
     public List<AppointmentResponse> getTodayAppointmentsByDoctor(Long doctorId) {
+        Doctor authenticatedDoctor = getAuthenticatedDoctor();
+
+        if (!authenticatedDoctor.getId().equals(doctorId)) {
+            throw new AccessDeniedException(
+                    "You are not authorized to access another doctor's appointments"
+            );
+        }
 
         List<Appointment> appointments =
                 appointmentRepository.findByDoctorIdAndAppointmentDate(
@@ -452,6 +561,13 @@ public class AppointmentServiceImpl implements AppointmentService {
 
     @Override
     public List<AppointmentResponse> getUpcomingAppointmentsByDoctor(Long doctorId) {
+        Doctor authenticatedDoctor = getAuthenticatedDoctor();
+
+        if (!authenticatedDoctor.getId().equals(doctorId)) {
+            throw new AccessDeniedException(
+                    "You are not authorized to access another doctor's appointments"
+            );
+        }
 
         List<Appointment> appointments =
                 appointmentRepository.findByDoctorIdAndAppointmentDateAfter(
@@ -465,6 +581,13 @@ public class AppointmentServiceImpl implements AppointmentService {
 
     @Override
     public DoctorAppointmentCountResponse getDoctorAppointmentCounts(Long doctorId) {
+        Doctor authenticatedDoctor = getAuthenticatedDoctor();
+
+        if (!authenticatedDoctor.getId().equals(doctorId)) {
+            throw new AccessDeniedException(
+                    "You are not authorized to access another doctor's appointments"
+            );
+        }
 
         DoctorAppointmentCountResponse response = new DoctorAppointmentCountResponse();
 
@@ -491,6 +614,13 @@ public class AppointmentServiceImpl implements AppointmentService {
 
     @Override
     public DoctorDashboardResponse getDoctorDashboard(Long doctorId) {
+        Doctor authenticatedDoctor = getAuthenticatedDoctor();
+
+        if (!authenticatedDoctor.getId().equals(doctorId)) {
+            throw new AccessDeniedException(
+                    "You are not authorized to access another doctor's appointments"
+            );
+        }
 
         DoctorDashboardResponse response = new DoctorDashboardResponse();
 
@@ -528,6 +658,13 @@ public class AppointmentServiceImpl implements AppointmentService {
 
     @Override
     public List<AppointmentResponse> getTodayAppointmentsByPatient(Long patientId) {
+        Patient authenticatedPatient = getAuthenticatedPatient();
+
+        if (!authenticatedPatient.getId().equals(patientId)) {
+            throw new AccessDeniedException(
+                    "You are not authorized to access another patient's appointments"
+            );
+        }
 
         List<Appointment> appointments =
                 appointmentRepository.findByPatientIdAndAppointmentDate(
@@ -541,6 +678,13 @@ public class AppointmentServiceImpl implements AppointmentService {
 
     @Override
     public List<AppointmentResponse> getUpcomingAppointmentsByPatient(Long patientId) {
+        Patient authenticatedPatient = getAuthenticatedPatient();
+
+        if (!authenticatedPatient.getId().equals(patientId)) {
+            throw new AccessDeniedException(
+                    "You are not authorized to access another patient's appointments"
+            );
+        }
 
         List<Appointment> appointments =
                 appointmentRepository.findByPatientIdAndAppointmentDateAfter(
@@ -554,6 +698,13 @@ public class AppointmentServiceImpl implements AppointmentService {
 
     @Override
     public PatientAppointmentCountResponse getPatientAppointmentCounts(Long patientId) {
+        Patient authenticatedPatient = getAuthenticatedPatient();
+
+        if (!authenticatedPatient.getId().equals(patientId)) {
+            throw new AccessDeniedException(
+                    "You are not authorized to access another patient's appointments"
+            );
+        }
 
         PatientAppointmentCountResponse response =
                 new PatientAppointmentCountResponse();
@@ -581,6 +732,13 @@ public class AppointmentServiceImpl implements AppointmentService {
 
     @Override
     public PatientDashboardResponse getPatientDashboard(Long patientId) {
+        Patient authenticatedPatient = getAuthenticatedPatient();
+
+        if (!authenticatedPatient.getId().equals(patientId)) {
+            throw new AccessDeniedException(
+                    "You are not authorized to access another patient's appointments"
+            );
+        }
 
         PatientDashboardResponse response = new PatientDashboardResponse();
 
@@ -648,5 +806,40 @@ public class AppointmentServiceImpl implements AppointmentService {
         response.setCreatedAt(appointment.getCreatedAt());
 
         return response;
+    }
+
+    private String getAuthenticatedEmail() {
+
+        Authentication authentication =
+                SecurityContextHolder.getContext().getAuthentication();
+
+        if (authentication == null ||
+                !authentication.isAuthenticated()) {
+
+            throw new BusinessException("User is not authenticated");
+        }
+
+        return authentication.getName();
+    }
+
+    private Patient getAuthenticatedPatient() {
+
+        String email = getAuthenticatedEmail();
+
+        Patient patient = patientRepository.findByUserEmail(email)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException(
+                                "Patient profile not found"));
+
+        return patient;
+    }
+
+    private Doctor getAuthenticatedDoctor() {
+
+        String email = getAuthenticatedEmail();
+
+        return doctorRepository.findByUserEmail(email)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("Doctor profile not found"));
     }
 }

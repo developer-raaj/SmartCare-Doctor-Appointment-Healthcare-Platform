@@ -11,6 +11,7 @@ import org.springframework.data.web.PageableDefault;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
@@ -24,6 +25,7 @@ public class AppointmentController {
     private final AppointmentService appointmentService;
 
     // Book appointment
+    @PreAuthorize("hasRole('PATIENT')")
     @PostMapping("/book")
     public ResponseEntity<AppointmentResponse> bookAppointment(
             @Valid @RequestBody AppointmentRequest request) {
@@ -36,6 +38,11 @@ public class AppointmentController {
     }
 
     // Get appointment by ID
+    @PreAuthorize("hasRole('ADMIN') or " +
+            "(hasRole('PATIENT') and " +
+            "@appointmentSecurity.isPatientForAppointment(#appointmentId)) or " +
+            "(hasRole('DOCTOR') and " +
+            "@appointmentSecurity.isDoctorForAppointment(#appointmentId))")
     @GetMapping("/{appointmentId}")
     public ResponseEntity<AppointmentResponse> getAppointmentById(
             @PathVariable Long appointmentId) {
@@ -47,6 +54,9 @@ public class AppointmentController {
     }
 
     // Get patient appointments by ID
+    @PreAuthorize("hasRole('ADMIN') or " +
+            "(hasRole('PATIENT') and " +
+            "@appointmentSecurity.isPatientOwner(#patientId))")
     @GetMapping("/patient/{patientId}")
     public ResponseEntity<List<AppointmentResponse>> getPatientAppointments(
             @PathVariable Long patientId) {
@@ -58,6 +68,9 @@ public class AppointmentController {
     }
 
     // Get Doctor's Appointments by ID
+    @PreAuthorize("hasRole('ADMIN') or " +
+            "(hasRole('DOCTOR') and " +
+            "@appointmentSecurity.isDoctorOwner(#doctorId))")
     @GetMapping("/doctor/{doctorId}")
     public ResponseEntity<List<AppointmentResponse>> getDoctorAppointments(
             @PathVariable Long doctorId) {
@@ -69,6 +82,11 @@ public class AppointmentController {
     }
 
     // Cancel appointment by ID
+    @PreAuthorize("hasRole('ADMIN') or " +
+            "(hasRole('PATIENT') and " +
+            "@appointmentSecurity.isPatientForAppointment(#appointmentId)) or " +
+            "(hasRole('DOCTOR') and " +
+            "@appointmentSecurity.isDoctorForAppointment(#appointmentId))")
     @PutMapping("/{appointmentId}/cancel")
     public ResponseEntity<AppointmentResponse> cancelAppointment(
             @PathVariable Long appointmentId) {
@@ -80,6 +98,9 @@ public class AppointmentController {
     }
 
     // Confirm appointment by ID
+    @PreAuthorize("hasRole('ADMIN') or " +
+            "(hasRole('DOCTOR') and " +
+            "@appointmentSecurity.isDoctorForAppointment(#appointmentId))")
     @PutMapping("/{appointmentId}/confirm")
     public ResponseEntity<AppointmentResponse> confirmAppointment(
             @PathVariable Long appointmentId) {
@@ -90,7 +111,9 @@ public class AppointmentController {
         return ResponseEntity.ok(response);
     }
 
-    // Complete appointment by ID
+    @PreAuthorize("hasRole('ADMIN') or " +
+            "(hasRole('DOCTOR') and " +
+            "@appointmentSecurity.isDoctorForAppointment(#appointmentId))")
     @PutMapping("/{appointmentId}/complete")
     public ResponseEntity<AppointmentResponse> completeAppointment(
             @PathVariable Long appointmentId) {
@@ -103,6 +126,7 @@ public class AppointmentController {
 
 
     // Search appointments with pagination and sorting
+    @PreAuthorize("hasRole('ADMIN')")
     @GetMapping("/search")
     public ResponseEntity<Page<AppointmentResponse>> searchAppointments(
 
@@ -132,6 +156,7 @@ public class AppointmentController {
     }
 
     // Get all appointments in pages
+    @PreAuthorize("hasRole('ADMIN')")
     @GetMapping
     public ResponseEntity<Page<AppointmentResponse>> getAllAppointments(
 
@@ -146,6 +171,9 @@ public class AppointmentController {
     }
 
     // Get Patient Cancellation history
+    @PreAuthorize("hasRole('ADMIN') or " +
+            "(hasRole('PATIENT') and " +
+            "@appointmentSecurity.isPatientForAppointment(#appointmentId))")
     @GetMapping("/patient/{patientId}/cancelled")
     public ResponseEntity<List<AppointmentResponse>> getPatientCancelledAppointments(
             @PathVariable Long patientId) {
@@ -157,6 +185,9 @@ public class AppointmentController {
     }
 
     // Get Doctor Cancellation history
+    @PreAuthorize("hasRole('ADMIN') or " +
+            "(hasRole('DOCTOR') and " +
+            "@appointmentSecurity.isDoctorOwner(#doctorId))")
     @GetMapping("/doctor/{doctorId}/cancelled")
     public ResponseEntity<List<AppointmentResponse>> getDoctorCancelledAppointments(
             @PathVariable Long doctorId) {
@@ -168,6 +199,9 @@ public class AppointmentController {
     }
 
     // Rescheduling the appointment
+    @PreAuthorize("hasRole('ADMIN') or " +
+            "(hasRole('PATIENT') and " +
+            "@appointmentSecurity.isPatientForAppointment(#appointmentId))")
     @PutMapping("/{appointmentId}/reschedule")
     public ResponseEntity<AppointmentResponse> rescheduleAppointment(
             @PathVariable Long appointmentId,
@@ -180,6 +214,9 @@ public class AppointmentController {
     }
 
     // Get today's doctor appointments
+    @PreAuthorize("hasRole('ADMIN') or " +
+            "(hasRole('DOCTOR') and " +
+            "@appointmentSecurity.isDoctorOwner(#doctorId))")
     @GetMapping("/doctor/{doctorId}/today")
     public List<AppointmentResponse> getTodayAppointmentsByDoctor(
             @PathVariable Long doctorId) {
@@ -188,6 +225,9 @@ public class AppointmentController {
     }
 
     // Get upcoming doctor appointments
+    @PreAuthorize("hasRole('ADMIN') or " +
+            "(hasRole('DOCTOR') and " +
+            "@appointmentSecurity.isDoctorOwner(#doctorId))")
     @GetMapping("/doctor/{doctorId}/upcoming")
     public List<AppointmentResponse> getUpcomingAppointmentsByDoctor(
             @PathVariable Long doctorId) {
@@ -196,6 +236,9 @@ public class AppointmentController {
     }
 
     // Get count of doctor appointments
+    @PreAuthorize("hasRole('ADMIN') or " +
+            "(hasRole('DOCTOR') and " +
+            "@appointmentSecurity.isDoctorOwner(#doctorId))")
     @GetMapping("/doctor/{doctorId}/counts")
     public DoctorAppointmentCountResponse getDoctorAppointmentCounts(
             @PathVariable Long doctorId) {
@@ -204,6 +247,9 @@ public class AppointmentController {
     }
 
     // Get doctor dashboard
+    @PreAuthorize("hasRole('ADMIN') or " +
+            "(hasRole('DOCTOR') and " +
+            "@appointmentSecurity.isDoctorOwner(#doctorId))")
     @GetMapping("/doctor/{doctorId}/dashboard")
     public DoctorDashboardResponse getDoctorDashboard(
             @PathVariable Long doctorId) {
@@ -212,6 +258,9 @@ public class AppointmentController {
     }
 
     // Get today's patient appointments
+    @PreAuthorize("hasRole('ADMIN') or " +
+            "(hasRole('PATIENT') and " +
+            "@appointmentSecurity.isPatientOwner(#patientId))")
     @GetMapping("/patient/{patientId}/today")
     public List<AppointmentResponse> getTodayAppointmentsByPatient(
             @PathVariable Long patientId) {
@@ -220,6 +269,9 @@ public class AppointmentController {
     }
 
     // Get upcoming patient appointments
+    @PreAuthorize("hasRole('ADMIN') or " +
+            "(hasRole('PATIENT') and " +
+            "@appointmentSecurity.isPatientOwner(#patientId))")
     @GetMapping("/patient/{patientId}/upcoming")
     public List<AppointmentResponse> getUpcomingAppointmentsByPatient(
             @PathVariable Long patientId) {
@@ -228,6 +280,9 @@ public class AppointmentController {
     }
 
     // Get count of patient appointments
+    @PreAuthorize("hasRole('ADMIN') or " +
+            "(hasRole('PATIENT') and " +
+            "@appointmentSecurity.isPatientOwner(#patientId))")
     @GetMapping("/patient/{patientId}/counts")
     public PatientAppointmentCountResponse getPatientAppointmentCounts(
             @PathVariable Long patientId) {
@@ -236,6 +291,9 @@ public class AppointmentController {
     }
 
     // Get patients dashboard
+    @PreAuthorize("hasRole('ADMIN') or " +
+            "(hasRole('PATIENT') and " +
+            "@appointmentSecurity.isPatientOwner(#patientId))")
     @GetMapping("/patient/{patientId}/dashboard")
     public PatientDashboardResponse getPatientDashboard(
             @PathVariable Long patientId) {
