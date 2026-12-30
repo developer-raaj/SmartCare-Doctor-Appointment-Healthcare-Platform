@@ -15,4 +15,8 @@ public interface PatientRepository extends JpaRepository<Patient, Long> {
     Optional<Patient> findPatientWithUserById(@Param("id") Long id);
 
     Optional<Patient> findByUserEmail(String email);
+
+    @Override
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = "user")
+    java.util.List<Patient> findAll();
 }

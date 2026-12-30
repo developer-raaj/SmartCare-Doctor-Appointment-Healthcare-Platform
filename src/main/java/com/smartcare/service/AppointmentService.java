@@ -58,4 +58,12 @@ public interface AppointmentService {
     PatientAppointmentCountResponse getPatientAppointmentCounts(Long patientId);
 
     PatientDashboardResponse getPatientDashboard(Long patientId);
+
+    AppointmentResponse rejectAppointment(Long appointmentId);
+
+    List<AppointmentResponse> getPatientRejectedAppointments(Long patientId);
+
+    List<AppointmentResponse> getDoctorRejectedAppointments(Long doctorId);
+
+    List<AppointmentResponse> getPastAppointmentsByPatient(Long patientId);
 }

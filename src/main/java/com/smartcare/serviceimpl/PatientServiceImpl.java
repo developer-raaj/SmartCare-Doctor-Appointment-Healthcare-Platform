@@ -3,6 +3,8 @@ package com.smartcare.serviceimpl;
 import com.smartcare.entity.Patient;
 import com.smartcare.entity.User;
 import com.smartcare.enums.Role;
+import com.smartcare.dto.PatientProfileResponse;
+import com.smartcare.exception.ResourceNotFoundException;
 import com.smartcare.repository.PatientRepository;
 import com.smartcare.repository.UserRepository;
 import com.smartcare.service.PatientService;
@@ -49,7 +51,7 @@ public class PatientServiceImpl implements PatientService {
     @Override
     public Patient getPatientById(Long id) {
         return patientRepository.findPatientWithUserById(id)
-                .orElseThrow(() -> new RuntimeException("Patient Not Found With Id: "+ id));
+                .orElseThrow(() -> new ResourceNotFoundException("Patient Not Found With Id: "+ id));
     }
 
     @Override
@@ -60,9 +62,37 @@ public class PatientServiceImpl implements PatientService {
     @Override
     public void deletePatient(Long id) {
         if(!patientRepository.existsById(id)){
-            throw new RuntimeException("Patient Not Found With Id: "+ id);
+            throw new ResourceNotFoundException("Patient Not Found With Id: "+ id);
         }
         patientRepository.deleteById(id);
 
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PatientProfileResponse getMyProfile(String email) {
+
+        Patient patient = patientRepository.findByUserEmail(email)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException(
+                                "Patient profile not found for email: " + email
+                        )
+                );
+
+        PatientProfileResponse response = new PatientProfileResponse();
+
+        response.setPatientId(patient.getId());
+        response.setUserId(patient.getUser().getId());
+
+        response.setName(patient.getUser().getName());
+        response.setEmail(patient.getUser().getEmail());
+        response.setMobile(patient.getUser().getMobile());
+
+        response.setGender(patient.getGender());
+        response.setDateOfBirth(patient.getDateOfBirth());
+        response.setAddress(patient.getAddress());
+        response.setCity(patient.getCity());
+
+        return response;
     }
 }

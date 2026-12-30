@@ -1,29 +1,26 @@
 package com.smartcare.serviceimpl;
 
 import com.smartcare.dto.*;
-import com.smartcare.entity.Appointment;
-import com.smartcare.entity.Doctor;
-import com.smartcare.entity.DoctorSlot;
-import com.smartcare.entity.Patient;
+import com.smartcare.entity.*;
 import com.smartcare.enums.AppointmentStatus;
 import com.smartcare.enums.DoctorApprovalStatus;
+import com.smartcare.enums.Role;
 import com.smartcare.enums.SlotStatus;
 import com.smartcare.exception.BusinessException;
 import com.smartcare.exception.ResourceNotFoundException;
-import com.smartcare.repository.AppointmentRepository;
-import com.smartcare.repository.DoctorRepository;
-import com.smartcare.repository.DoctorSlotRepository;
-import com.smartcare.repository.PatientRepository;
+import com.smartcare.repository.*;
 import com.smartcare.service.AppointmentService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -38,10 +35,20 @@ public class AppointmentServiceImpl implements AppointmentService {
     private final PatientRepository patientRepository;
     private final DoctorRepository doctorRepository;
     private final DoctorSlotRepository doctorSlotRepository;
+    private final UserRepository userRepository;
+    private final DoctorAvailabilityRepository availabilityRepository;
+    private final AvailabilityService availabilityService;
 
     @Override
     @Transactional
     public AppointmentResponse bookAppointment(AppointmentRequest request) {
+
+        if (request == null) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Appointment request cannot be empty"
+            );
+        }
 
         // 1. Validate patient
         Patient patient = getAuthenticatedPatient();
@@ -93,15 +100,20 @@ public class AppointmentServiceImpl implements AppointmentService {
             throw new BusinessException("Selected slot is not available");
         }
 
-        // 9. Prevent duplicate booking
-        if (appointmentRepository.findByDoctorSlotIdAndStatus(
-                slot.getId(), AppointmentStatus.PENDING
-        ).isPresent()
-                || appointmentRepository.findByDoctorSlotIdAndStatus(
-                slot.getId(), AppointmentStatus.CONFIRMED
-        ).isPresent()) {
+        // 9. Prevent duplicate active booking
+        boolean alreadyBooked =
+                appointmentRepository.existsByDoctorSlotIdAndStatusIn(
+                        slot.getId(),
+                        List.of(
+                                AppointmentStatus.PENDING,
+                                AppointmentStatus.CONFIRMED
+                        )
+                );
 
-            throw new BusinessException("This slot is already booked");
+        if (alreadyBooked) {
+            throw new BusinessException(
+                    "This slot already has an active appointment"
+            );
         }
 
         // 10. Create appointment
@@ -225,42 +237,87 @@ public class AppointmentServiceImpl implements AppointmentService {
     @Transactional
     public AppointmentResponse cancelAppointment(Long appointmentId) {
 
-        // Find appointment
+        // 1. Find appointment
         Appointment appointment = appointmentRepository
-                .findById(appointmentId)
+                .findByIdForUpdate(appointmentId)
                 .orElseThrow(() ->
                         new ResourceNotFoundException(
                                 "Appointment not found with ID: " + appointmentId));
 
-        Patient authenticatedPatient = getAuthenticatedPatient();
+        // 2. Get authenticated user and role
+        Authentication authentication =
+                SecurityContextHolder.getContext().getAuthentication();
 
-        if (!authenticatedPatient.getId()
-                .equals(appointment.getPatient().getId())) {
+        String role = authentication.getAuthorities()
+                .stream()
+                .map(GrantedAuthority::getAuthority)
+                .findFirst()
+                .orElse("");
+
+        // 3. Validate ownership based on role
+        if (role.equals("ROLE_PATIENT")) {
+
+            Patient authenticatedPatient = getAuthenticatedPatient();
+
+            if (!authenticatedPatient.getId()
+                    .equals(appointment.getPatient().getId())) {
+
+                throw new AccessDeniedException(
+                        "You are not authorized to cancel this appointment");
+            }
+
+        } else if (role.equals("ROLE_DOCTOR")) {
+
+            Doctor authenticatedDoctor = getAuthenticatedDoctor();
+
+            if (!authenticatedDoctor.getId()
+                    .equals(appointment.getDoctor().getId())) {
+
+                throw new AccessDeniedException(
+                        "You are not authorized to cancel this appointment");
+            }
+
+        } else if (!role.equals("ROLE_ADMIN")) {
 
             throw new AccessDeniedException(
-                    "You are not authorized to cancel this appointment"
+                    "You are not authorized to cancel this appointment");
+        }
+
+        // 4. Check appointment status
+        if (appointment.getStatus() == AppointmentStatus.CANCELLED) {
+            throw new BusinessException(
+                    "Appointment is already cancelled"
             );
         }
 
-        // Check appointment status
-        if (appointment.getStatus() == AppointmentStatus.CANCELLED) {
-            throw new BusinessException("Appointment is already cancelled");
-        }
-
         if (appointment.getStatus() == AppointmentStatus.COMPLETED) {
-            throw new BusinessException("Completed appointment cannot be cancelled");
+            throw new BusinessException(
+                    "Completed appointment cannot be cancelled"
+            );
         }
 
-        // Cancel appointment
+        if (appointment.getStatus() == AppointmentStatus.REJECTED) {
+            throw new BusinessException(
+                    "Rejected appointment cannot be cancelled"
+            );
+        }
+
+        // Prevent cancellation of past appointments
+        if (appointment.getAppointmentDate().isBefore(LocalDate.now())) {
+            throw new BusinessException(
+                    "Past appointments cannot be cancelled"
+            );
+        }
+
+        // 5. Cancel appointment
         appointment.setStatus(AppointmentStatus.CANCELLED);
 
-        // Make doctor slot available again
-        DoctorSlot slot = appointment.getDoctorSlot();
-        slot.setStatus(SlotStatus.AVAILABLE);
+        // 6. Release the booked doctor slot
+        Long slotId = appointment.getDoctorSlot().getId();
 
-        // Save changes
-        doctorSlotRepository.save(slot);
+        releaseBookedSlot(slotId);
 
+        // 7. Save updated appointment
         Appointment updatedAppointment =
                 appointmentRepository.save(appointment);
 
@@ -273,21 +330,37 @@ public class AppointmentServiceImpl implements AppointmentService {
 
         // 1. Find appointment
         Appointment appointment = appointmentRepository
-                .findById(appointmentId)
+                .findByIdForUpdate(appointmentId)
                 .orElseThrow(() ->
                         new ResourceNotFoundException(
                                 "Appointment not found with ID: " + appointmentId));
 
-        // 2. Get authenticated doctor
-        Doctor authenticatedDoctor = getAuthenticatedDoctor();
+        // 2. Get authenticated user and role
+        Authentication authentication =
+                SecurityContextHolder.getContext().getAuthentication();
 
-        // 3. Validate doctor ownership
-        if (!authenticatedDoctor.getId()
-                .equals(appointment.getDoctor().getId())) {
+        String role = authentication.getAuthorities()
+                .stream()
+                .map(GrantedAuthority::getAuthority)
+                .findFirst()
+                .orElse("");
+
+        // 3. Validate doctor ownership or ADMIN access
+        if (role.equals("ROLE_DOCTOR")) {
+
+            Doctor authenticatedDoctor = getAuthenticatedDoctor();
+
+            if (!authenticatedDoctor.getId()
+                    .equals(appointment.getDoctor().getId())) {
+
+                throw new AccessDeniedException(
+                        "You are not authorized to confirm this appointment");
+            }
+
+        } else if (!role.equals("ROLE_ADMIN")) {
 
             throw new AccessDeniedException(
-                    "You are not authorized to confirm this appointment"
-            );
+                    "You are not authorized to confirm this appointment");
         }
 
         // 4. Check appointment status
@@ -305,38 +378,122 @@ public class AppointmentServiceImpl implements AppointmentService {
 
         return mapToResponse(updatedAppointment);
     }
+
+    @Override
+    @Transactional
+    public AppointmentResponse rejectAppointment(Long appointmentId) {
+
+        // 1. Find and lock appointment
+        Appointment appointment = appointmentRepository
+                .findByIdForUpdate(appointmentId)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException(
+                                "Appointment not found with ID: " + appointmentId));
+
+        // 2. Get authenticated user and role
+        Authentication authentication =
+                SecurityContextHolder.getContext().getAuthentication();
+
+        String role = authentication.getAuthorities()
+                .stream()
+                .map(GrantedAuthority::getAuthority)
+                .findFirst()
+                .orElse("");
+
+        // 3. Validate doctor ownership or ADMIN access
+        if (role.equals("ROLE_DOCTOR")) {
+
+            Doctor authenticatedDoctor = getAuthenticatedDoctor();
+
+            if (!authenticatedDoctor.getId()
+                    .equals(appointment.getDoctor().getId())) {
+
+                throw new AccessDeniedException(
+                        "You are not authorized to reject this appointment");
+            }
+
+        } else if (!role.equals("ROLE_ADMIN")) {
+
+            throw new AccessDeniedException(
+                    "You are not authorized to reject this appointment");
+        }
+
+        // 4. Only pending appointments can be rejected
+        if (appointment.getStatus() != AppointmentStatus.PENDING) {
+            throw new BusinessException(
+                    "Only pending appointments can be rejected");
+        }
+
+        // 5. Release the booked doctor slot
+        Long slotId = appointment.getDoctorSlot().getId();
+
+        releaseBookedSlot(slotId);
+
+        // 6. Update appointment status
+        appointment.setStatus(AppointmentStatus.REJECTED);
+
+        Appointment updatedAppointment =
+                appointmentRepository.save(appointment);
+
+        return mapToResponse(updatedAppointment);
+    }
+
     @Override
     @Transactional
     public AppointmentResponse completeAppointment(Long appointmentId) {
 
 
-        // Find appointment
+        // 1. Find appointment
         Appointment appointment = appointmentRepository
-                .findById(appointmentId)
+                .findByIdForUpdate(appointmentId)
                 .orElseThrow(() ->
                         new ResourceNotFoundException(
                                 "Appointment not found with ID: " + appointmentId));
 
-        Doctor authenticatedDoctor = getAuthenticatedDoctor();
+        // 2. Get authenticated user and role
+        Authentication authentication =
+                SecurityContextHolder.getContext().getAuthentication();
 
-        if (!authenticatedDoctor.getId()
-                .equals(appointment.getDoctor().getId())) {
+        String role = authentication.getAuthorities()
+                .stream()
+                .map(GrantedAuthority::getAuthority)
+                .findFirst()
+                .orElse("");
+
+        // 3. Validate doctor ownership or ADMIN access
+        if (role.equals("ROLE_DOCTOR")) {
+
+            Doctor authenticatedDoctor = getAuthenticatedDoctor();
+
+            if (!authenticatedDoctor.getId()
+                    .equals(appointment.getDoctor().getId())) {
+
+                throw new AccessDeniedException(
+                        "You are not authorized to complete this appointment");
+            }
+
+        } else if (!role.equals("ROLE_ADMIN")) {
 
             throw new AccessDeniedException(
-                    "You are not authorized to complete this appointment"
-            );
+                    "You are not authorized to complete this appointment");
         }
 
-        // Check appointment status
+        // 4. Check appointment status
         if (appointment.getStatus() != AppointmentStatus.CONFIRMED) {
             throw new BusinessException(
                     "Only confirmed appointments can be completed");
         }
 
-        // Update appointment status
+        if (appointment.getAppointmentDate().isAfter(LocalDate.now())) {
+            throw new BusinessException(
+                    "Future appointments cannot be completed"
+            );
+        }
+
+        // 5. Update appointment status
         appointment.setStatus(AppointmentStatus.COMPLETED);
 
-        // Save updated appointment
+        // 6. Save updated appointment
         Appointment updatedAppointment =
                 appointmentRepository.save(appointment);
 
@@ -374,12 +531,29 @@ public class AppointmentServiceImpl implements AppointmentService {
     @Override
     @Transactional(readOnly = true)
     public List<AppointmentResponse> getPatientCancelledAppointments(Long patientId) {
-        Patient authenticatedPatient = getAuthenticatedPatient();
+        Authentication authentication =
+                SecurityContextHolder.getContext().getAuthentication();
 
-        if (!authenticatedPatient.getId().equals(patientId)) {
+        String role = authentication.getAuthorities()
+                .stream()
+                .map(GrantedAuthority::getAuthority)
+                .findFirst()
+                .orElse("");
+
+        // Allow only ADMIN or the owning PATIENT
+        if (role.equals("ROLE_PATIENT")) {
+
+            Patient authenticatedPatient = getAuthenticatedPatient();
+
+            if (!authenticatedPatient.getId().equals(patientId)) {
+                throw new AccessDeniedException(
+                        "You are not authorized to access another patient's appointments");
+            }
+
+        } else if (!role.equals("ROLE_ADMIN")) {
+
             throw new AccessDeniedException(
-                    "You are not authorized to access another patient's appointments"
-            );
+                    "You are not authorized to access these appointments");
         }
 
         // Check whether patient exists
@@ -403,21 +577,39 @@ public class AppointmentServiceImpl implements AppointmentService {
     @Override
     @Transactional(readOnly = true)
     public List<AppointmentResponse> getDoctorCancelledAppointments(Long doctorId) {
-        Doctor authenticatedDoctor = getAuthenticatedDoctor();
+        // 1. Get authenticated user and role
+        Authentication authentication =
+                SecurityContextHolder.getContext().getAuthentication();
 
-        if (!authenticatedDoctor.getId().equals(doctorId)) {
+        String role = authentication.getAuthorities()
+                .stream()
+                .map(GrantedAuthority::getAuthority)
+                .findFirst()
+                .orElse("");
+
+        // 2. Validate doctor ownership or ADMIN access
+        if (role.equals("ROLE_DOCTOR")) {
+
+            Doctor authenticatedDoctor = getAuthenticatedDoctor();
+
+            if (!authenticatedDoctor.getId().equals(doctorId)) {
+                throw new AccessDeniedException(
+                        "You are not authorized to access another doctor's appointments");
+            }
+
+        } else if (!role.equals("ROLE_ADMIN")) {
+
             throw new AccessDeniedException(
-                    "You are not authorized to access another doctor's appointments"
-            );
+                    "You are not authorized to access these appointments");
         }
 
-        // Check whether doctor exists
+        // 3. Check whether doctor exists
         doctorRepository.findById(doctorId)
                 .orElseThrow(() ->
                         new ResourceNotFoundException(
                                 "Doctor not found with ID: " + doctorId));
 
-        // Fetch cancelled appointments
+        // 4. Fetch cancelled appointments
         List<Appointment> appointments =
                 appointmentRepository.findByDoctorIdAndStatus(
                         doctorId,
@@ -435,54 +627,104 @@ public class AppointmentServiceImpl implements AppointmentService {
             Long appointmentId,
             RescheduleAppointmentRequest request) {
 
-        // 1. Find existing appointment
-        Appointment appointment = appointmentRepository.findById(appointmentId)
-                .orElseThrow(() ->
-                        new ResourceNotFoundException("Appointment not found"));
-
-        Patient authenticatedPatient = getAuthenticatedPatient();
-
-        if (!authenticatedPatient.getId()
-                .equals(appointment.getPatient().getId())) {
-
-            throw new AccessDeniedException(
-                    "You are not authorized to reschedule this appointment"
+        if (request == null || request.getNewDoctorSlotId() == null) {
+            throw new BusinessException(
+                    "New doctor slot ID is required"
             );
         }
 
-        // 2. Prevent rescheduling cancelled appointments
+        // 1. Find existing appointment
+        Appointment appointment = appointmentRepository
+                .findByIdForUpdate(appointmentId)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("Appointment not found"));
+
+        // 2. Get authenticated user and role
+        Authentication authentication =
+                SecurityContextHolder.getContext().getAuthentication();
+
+        String role = authentication.getAuthorities()
+                .stream()
+                .map(GrantedAuthority::getAuthority)
+                .findFirst()
+                .orElse("");
+
+        // 3. Validate patient ownership or ADMIN access
+        if (role.equals("ROLE_PATIENT")) {
+
+            Patient authenticatedPatient = getAuthenticatedPatient();
+
+            if (!authenticatedPatient.getId()
+                    .equals(appointment.getPatient().getId())) {
+
+                throw new AccessDeniedException(
+                        "You are not authorized to reschedule this appointment");
+            }
+
+        } else if (!role.equals("ROLE_ADMIN")) {
+
+            throw new AccessDeniedException(
+                    "You are not authorized to reschedule this appointment");
+        }
+
+        // 4. Prevent rescheduling cancelled appointments
         if (appointment.getStatus() == AppointmentStatus.CANCELLED) {
             throw new BusinessException(
                     "Cancelled appointment cannot be rescheduled");
         }
 
-        // 3. Prevent rescheduling completed appointments
+        // 5. Prevent rescheduling completed appointments
         if (appointment.getStatus() == AppointmentStatus.COMPLETED) {
             throw new BusinessException(
                     "Completed appointment cannot be rescheduled");
         }
 
-        // 4. Get new doctor slot with database lock
+        // 6. Prevent rescheduling rejected appointments
+        if (appointment.getStatus() == AppointmentStatus.REJECTED) {
+            throw new BusinessException(
+                    "Rejected appointment cannot be rescheduled"
+            );
+        }
+
+        // 7. Prevent rescheduling past appointments
+        if (appointment.getAppointmentDate().isBefore(LocalDate.now())) {
+            throw new BusinessException(
+                    "Past appointments cannot be rescheduled"
+            );
+        }
+
+        // Prevent rescheduling after the original appointment time
+        if (appointment.getAppointmentDate().isEqual(LocalDate.now())
+                && !appointment.getDoctorSlot().getStartTime()
+                .isAfter(LocalTime.now())) {
+
+            throw new BusinessException(
+                    "Appointments whose scheduled time has passed cannot be rescheduled"
+            );
+        }
+
+        // 8. Find and lock the new doctor slot
+        Long newSlotId = request.getNewDoctorSlotId();
+
         DoctorSlot newSlot = doctorSlotRepository
-                .findByIdForUpdate(request.getNewDoctorSlotId())
+                .findByIdForUpdate(newSlotId)
                 .orElseThrow(() ->
-                        new ResourceNotFoundException("New doctor slot not found"));
+                        new ResourceNotFoundException(
+                                "New doctor slot not found with ID: " + newSlotId));
 
-        // 5. Prevent rescheduling to the same slot
-        if (appointment.getDoctorSlot().getId()
-                .equals(newSlot.getId())) {
-
+        // Prevent rescheduling to the same slot
+        if (appointment.getDoctorSlot().getId().equals(newSlot.getId())) {
             throw new BusinessException(
                     "Appointment is already booked for this slot");
         }
 
-        // 6. Prevent booking for past dates
+        // 9. Prevent booking for past dates
         if (newSlot.getSlotDate().isBefore(LocalDate.now())) {
             throw new BusinessException(
                     "Cannot reschedule appointment to a past date");
         }
 
-        // 7. Prevent booking for past time slots
+        // 10. Prevent booking for past time slots
         if (newSlot.getSlotDate().isEqual(LocalDate.now())
                 && !newSlot.getStartTime().isAfter(LocalTime.now())) {
 
@@ -490,7 +732,7 @@ public class AppointmentServiceImpl implements AppointmentService {
                     "Cannot reschedule appointment to a past time slot");
         }
 
-        // 8. Check new slot belongs to the same doctor
+        // 11. Check new slot belongs to the same doctor
         if (!newSlot.getDoctor().getId()
                 .equals(appointment.getDoctor().getId())) {
 
@@ -498,56 +740,63 @@ public class AppointmentServiceImpl implements AppointmentService {
                     "Selected slot does not belong to the appointment doctor");
         }
 
-        // 9. Check new slot availability
+        // 12. Check new slot availability
         if (newSlot.getStatus() != SlotStatus.AVAILABLE) {
             throw new BusinessException(
                     "Selected slot is not available");
         }
 
-        // 10. Check duplicate active booking
-        if (appointmentRepository.findByDoctorSlotIdAndStatus(
-                newSlot.getId(), AppointmentStatus.PENDING).isPresent()
-                || appointmentRepository.findByDoctorSlotIdAndStatus(
-                newSlot.getId(), AppointmentStatus.CONFIRMED).isPresent()) {
+        // 13. Check duplicate active booking
+        boolean alreadyBooked =
+                appointmentRepository.existsByDoctorSlotIdAndStatusIn(
+                        newSlot.getId(),
+                        List.of(
+                                AppointmentStatus.PENDING,
+                                AppointmentStatus.CONFIRMED
+                        )
+                );
 
+        if (alreadyBooked) {
             throw new BusinessException(
-                    "Selected slot is already booked");
+                    "Selected slot already has an active appointment"
+            );
         }
 
-        // 11. Get old slot
-        DoctorSlot oldSlot = appointment.getDoctorSlot();
+        // 14. Doctor must still be approved
+        if (appointment.getDoctor().getApprovalStatus()
+                != DoctorApprovalStatus.APPROVED) {
+            throw new BusinessException("Doctor is not approved");
+        }
 
-        // 12. Restore old slot availability
-        oldSlot.setStatus(SlotStatus.AVAILABLE);
+        // 15. Cancel the old appointment and release its slot
+        releaseBookedSlot(appointment.getDoctorSlot().getId());
+        appointment.setStatus(AppointmentStatus.CANCELLED);
+        appointmentRepository.save(appointment);
 
-        doctorSlotRepository.save(oldSlot);
+        // 16. Create a new booking, which the doctor has to confirm again
+        Appointment newAppointment = new Appointment();
+        newAppointment.setAppointmentNumber(
+                "APT-" + UUID.randomUUID().toString()
+                        .substring(0, 8).toUpperCase());
+        newAppointment.setPatient(appointment.getPatient());
+        newAppointment.setDoctor(appointment.getDoctor());
+        newAppointment.setDoctorSlot(newSlot);
+        newAppointment.setAppointmentDate(newSlot.getSlotDate());
+        newAppointment.setConsultationFee(appointment.getConsultationFee());
+        newAppointment.setReason(appointment.getReason());
+        newAppointment.setStatus(AppointmentStatus.PENDING);
 
-        // 13. Assign new slot
-        appointment.setDoctorSlot(newSlot);
-        appointment.setAppointmentDate(newSlot.getSlotDate());
-
-        // 14. Update new slot status
+        // 17. Update new slot status
         newSlot.setStatus(SlotStatus.BOOKED);
-
         doctorSlotRepository.save(newSlot);
 
-        // 15. Save updated appointment
-        Appointment updatedAppointment =
-                appointmentRepository.save(appointment);
-
-        // 16. Return response
-        return mapToResponse(updatedAppointment);
+        // 18. Return the new appointment
+        return mapToResponse(appointmentRepository.save(newAppointment));
     }
 
     @Override
     public List<AppointmentResponse> getTodayAppointmentsByDoctor(Long doctorId) {
-        Doctor authenticatedDoctor = getAuthenticatedDoctor();
-
-        if (!authenticatedDoctor.getId().equals(doctorId)) {
-            throw new AccessDeniedException(
-                    "You are not authorized to access another doctor's appointments"
-            );
-        }
+        validateDoctorAccess(doctorId);
 
         List<Appointment> appointments =
                 appointmentRepository.findByDoctorIdAndAppointmentDate(
@@ -561,13 +810,7 @@ public class AppointmentServiceImpl implements AppointmentService {
 
     @Override
     public List<AppointmentResponse> getUpcomingAppointmentsByDoctor(Long doctorId) {
-        Doctor authenticatedDoctor = getAuthenticatedDoctor();
-
-        if (!authenticatedDoctor.getId().equals(doctorId)) {
-            throw new AccessDeniedException(
-                    "You are not authorized to access another doctor's appointments"
-            );
-        }
+        validateDoctorAccess(doctorId);
 
         List<Appointment> appointments =
                 appointmentRepository.findByDoctorIdAndAppointmentDateAfter(
@@ -581,13 +824,7 @@ public class AppointmentServiceImpl implements AppointmentService {
 
     @Override
     public DoctorAppointmentCountResponse getDoctorAppointmentCounts(Long doctorId) {
-        Doctor authenticatedDoctor = getAuthenticatedDoctor();
-
-        if (!authenticatedDoctor.getId().equals(doctorId)) {
-            throw new AccessDeniedException(
-                    "You are not authorized to access another doctor's appointments"
-            );
-        }
+        validateDoctorAccess(doctorId);
 
         DoctorAppointmentCountResponse response = new DoctorAppointmentCountResponse();
 
@@ -603,24 +840,22 @@ public class AppointmentServiceImpl implements AppointmentService {
         long cancelled = appointmentRepository.countByDoctorIdAndStatus(
                 doctorId, AppointmentStatus.CANCELLED);
 
+        long rejected = appointmentRepository.countByDoctorIdAndStatus(
+                doctorId, AppointmentStatus.REJECTED);
+
         response.setPending(pending);
         response.setConfirmed(confirmed);
         response.setCompleted(completed);
         response.setCancelled(cancelled);
-        response.setTotal(pending + confirmed + completed + cancelled);
+        response.setRejected(rejected);
+        response.setTotal(pending + confirmed + completed + cancelled + rejected);
 
         return response;
     }
 
     @Override
     public DoctorDashboardResponse getDoctorDashboard(Long doctorId) {
-        Doctor authenticatedDoctor = getAuthenticatedDoctor();
-
-        if (!authenticatedDoctor.getId().equals(doctorId)) {
-            throw new AccessDeniedException(
-                    "You are not authorized to access another doctor's appointments"
-            );
-        }
+        validateDoctorAccess(doctorId);
 
         DoctorDashboardResponse response = new DoctorDashboardResponse();
 
@@ -636,15 +871,26 @@ public class AppointmentServiceImpl implements AppointmentService {
         long cancelled = appointmentRepository.countByDoctorIdAndStatus(
                 doctorId, AppointmentStatus.CANCELLED);
 
+        long rejected = appointmentRepository.countByDoctorIdAndStatus(
+                doctorId, AppointmentStatus.REJECTED);
+
+        // Cancelled and rejected appointments are not counted for today
         long today = appointmentRepository
-                .findByDoctorIdAndAppointmentDate(
-                        doctorId, LocalDate.now()).size();
+                .findByDoctorIdAndAppointmentDate(doctorId, LocalDate.now())
+                .stream()
+                .filter(a -> a.getStatus() != AppointmentStatus.CANCELLED
+                        && a.getStatus() != AppointmentStatus.REJECTED)
+                .count();
 
-        long upcoming = appointmentRepository
-                .findByDoctorIdAndAppointmentDateAfter(
-                        doctorId, LocalDate.now()).size();
+        long upcoming = findUpcomingForDoctor(doctorId).size();
 
-        response.setTotalAppointments(pending + confirmed + completed + cancelled);
+        Doctor doctor = doctorRepository.findById(doctorId)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("Doctor not found"));
+
+        response.setConsultationFee(doctor.getConsultationFee());
+        response.setWeeklyAvailability(availabilityService.get(doctorId));
+
         response.setTodayAppointments(today);
         response.setUpcomingAppointments(upcoming);
 
@@ -652,19 +898,16 @@ public class AppointmentServiceImpl implements AppointmentService {
         response.setConfirmedAppointments(confirmed);
         response.setCompletedAppointments(completed);
         response.setCancelledAppointments(cancelled);
+        response.setRejectedAppointments(rejected);
+
+        response.setTotalAppointments(pending + confirmed + completed + cancelled + rejected);
 
         return response;
     }
 
     @Override
     public List<AppointmentResponse> getTodayAppointmentsByPatient(Long patientId) {
-        Patient authenticatedPatient = getAuthenticatedPatient();
-
-        if (!authenticatedPatient.getId().equals(patientId)) {
-            throw new AccessDeniedException(
-                    "You are not authorized to access another patient's appointments"
-            );
-        }
+        validatePatientAccess(patientId);
 
         List<Appointment> appointments =
                 appointmentRepository.findByPatientIdAndAppointmentDate(
@@ -678,13 +921,7 @@ public class AppointmentServiceImpl implements AppointmentService {
 
     @Override
     public List<AppointmentResponse> getUpcomingAppointmentsByPatient(Long patientId) {
-        Patient authenticatedPatient = getAuthenticatedPatient();
-
-        if (!authenticatedPatient.getId().equals(patientId)) {
-            throw new AccessDeniedException(
-                    "You are not authorized to access another patient's appointments"
-            );
-        }
+        validatePatientAccess(patientId);
 
         List<Appointment> appointments =
                 appointmentRepository.findByPatientIdAndAppointmentDateAfter(
@@ -697,14 +934,19 @@ public class AppointmentServiceImpl implements AppointmentService {
     }
 
     @Override
-    public PatientAppointmentCountResponse getPatientAppointmentCounts(Long patientId) {
-        Patient authenticatedPatient = getAuthenticatedPatient();
+    @Transactional(readOnly = true)
+    public List<AppointmentResponse> getPastAppointmentsByPatient(Long patientId) {
 
-        if (!authenticatedPatient.getId().equals(patientId)) {
-            throw new AccessDeniedException(
-                    "You are not authorized to access another patient's appointments"
-            );
-        }
+        validatePatientAccess(patientId);
+
+        return findPastForPatient(patientId).stream()
+                .map(this::mapToResponse)
+                .toList();
+    }
+
+    @Override
+    public PatientAppointmentCountResponse getPatientAppointmentCounts(Long patientId) {
+        validatePatientAccess(patientId);
 
         PatientAppointmentCountResponse response =
                 new PatientAppointmentCountResponse();
@@ -721,24 +963,22 @@ public class AppointmentServiceImpl implements AppointmentService {
         long cancelled = appointmentRepository.countByPatientIdAndStatus(
                 patientId, AppointmentStatus.CANCELLED);
 
+        long rejected = appointmentRepository.countByPatientIdAndStatus(
+                patientId, AppointmentStatus.REJECTED);
+
         response.setPending(pending);
         response.setConfirmed(confirmed);
         response.setCompleted(completed);
         response.setCancelled(cancelled);
-        response.setTotal(pending + confirmed + completed + cancelled);
+        response.setRejected(rejected);
+        response.setTotal(pending + confirmed + completed + cancelled + rejected);
 
         return response;
     }
 
     @Override
     public PatientDashboardResponse getPatientDashboard(Long patientId) {
-        Patient authenticatedPatient = getAuthenticatedPatient();
-
-        if (!authenticatedPatient.getId().equals(patientId)) {
-            throw new AccessDeniedException(
-                    "You are not authorized to access another patient's appointments"
-            );
-        }
+        validatePatientAccess(patientId);
 
         PatientDashboardResponse response = new PatientDashboardResponse();
 
@@ -754,15 +994,22 @@ public class AppointmentServiceImpl implements AppointmentService {
         long cancelled = appointmentRepository.countByPatientIdAndStatus(
                 patientId, AppointmentStatus.CANCELLED);
 
+        long rejected = appointmentRepository.countByPatientIdAndStatus(
+                patientId, AppointmentStatus.REJECTED);
+
+        // Cancelled and rejected appointments are not counted for today
         long today = appointmentRepository
-                .findByPatientIdAndAppointmentDate(
-                        patientId, LocalDate.now()).size();
+                .findByPatientIdAndAppointmentDate(patientId, LocalDate.now())
+                .stream()
+                .filter(a -> a.getStatus() != AppointmentStatus.CANCELLED
+                        && a.getStatus() != AppointmentStatus.REJECTED)
+                .count();
 
-        long upcoming = appointmentRepository
-                .findByPatientIdAndAppointmentDateAfter(
-                        patientId, LocalDate.now()).size();
+        long upcoming = findUpcomingForPatient(patientId).size();
 
-        response.setTotalAppointments(pending + confirmed + completed + cancelled);
+        response.setPastAppointments(findPastForPatient(patientId).size());
+
+        response.setTotalAppointments(pending + confirmed + completed + cancelled + rejected);
         response.setTodayAppointments(today);
         response.setUpcomingAppointments(upcoming);
 
@@ -770,6 +1017,7 @@ public class AppointmentServiceImpl implements AppointmentService {
         response.setConfirmedAppointments(confirmed);
         response.setCompletedAppointments(completed);
         response.setCancelledAppointments(cancelled);
+        response.setRejectedAppointments(rejected);
 
         return response;
     }
@@ -834,6 +1082,63 @@ public class AppointmentServiceImpl implements AppointmentService {
         return patient;
     }
 
+    private boolean hasRole(String role) {
+
+        Authentication authentication =
+                SecurityContextHolder.getContext().getAuthentication();
+
+        return authentication != null
+                && authentication.getAuthorities().stream()
+                .anyMatch(authority ->
+                        authority.getAuthority().equals("ROLE_" + role));
+    }
+
+    private void validateDoctorAccess(Long doctorId) {
+
+        // Admin can access any doctor's dashboard
+        if (hasRole("ADMIN")) {
+            return;
+        }
+
+        // Only the owning doctor can access their dashboard
+        if (!hasRole("DOCTOR")) {
+            throw new AccessDeniedException(
+                    "You are not authorized to access doctor appointments"
+            );
+        }
+
+        Doctor authenticatedDoctor = getAuthenticatedDoctor();
+
+        if (!authenticatedDoctor.getId().equals(doctorId)) {
+            throw new AccessDeniedException(
+                    "You are not authorized to access another doctor's appointments"
+            );
+        }
+    }
+
+    private void validatePatientAccess(Long patientId) {
+
+        // Admin can access any patient's dashboard
+        if (hasRole("ADMIN")) {
+            return;
+        }
+
+        // Only the owning patient can access their dashboard
+        if (!hasRole("PATIENT")) {
+            throw new AccessDeniedException(
+                    "You are not authorized to access patient appointments"
+            );
+        }
+
+        Patient authenticatedPatient = getAuthenticatedPatient();
+
+        if (!authenticatedPatient.getId().equals(patientId)) {
+            throw new AccessDeniedException(
+                    "You are not authorized to access another patient's appointments"
+            );
+        }
+    }
+
     private Doctor getAuthenticatedDoctor() {
 
         String email = getAuthenticatedEmail();
@@ -841,5 +1146,159 @@ public class AppointmentServiceImpl implements AppointmentService {
         return doctorRepository.findByUserEmail(email)
                 .orElseThrow(() ->
                         new ResourceNotFoundException("Doctor profile not found"));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<AppointmentResponse> getPatientRejectedAppointments(Long patientId) {
+
+        Patient patient = patientRepository.findById(patientId)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("Patient not found"));
+
+        String email = getAuthenticatedEmail();
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("User not found"));
+
+        if (user.getRole() != Role.ADMIN &&
+                !patient.getUser().getEmail().equals(email)) {
+            throw new AccessDeniedException(
+                    "You are not allowed to view these appointments");
+        }
+
+        return appointmentRepository
+                .findByPatientIdAndStatus(patientId, AppointmentStatus.REJECTED)
+                .stream()
+                .map(this::mapToResponse)
+                .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<AppointmentResponse> getDoctorRejectedAppointments(Long doctorId) {
+
+        Doctor doctor = doctorRepository.findById(doctorId)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("Doctor not found"));
+
+        String email = getAuthenticatedEmail();
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("User not found"));
+
+        if (user.getRole() != Role.ADMIN &&
+                !doctor.getUser().getEmail().equals(email)) {
+            throw new AccessDeniedException(
+                    "You are not allowed to view these appointments");
+        }
+
+        return appointmentRepository
+                .findByDoctorIdAndStatus(doctorId, AppointmentStatus.REJECTED)
+                .stream()
+                .map(this::mapToResponse)
+                .toList();
+    }
+
+    private void releaseBookedSlot(Long slotId) {
+
+        DoctorSlot slot = doctorSlotRepository
+                .findByIdForUpdate(slotId)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException(
+                                "Doctor slot not found with ID: " + slotId
+                        ));
+
+        if (slot.getStatus() != SlotStatus.BOOKED) {
+            throw new BusinessException(
+                    "Cannot release slot because it is not in BOOKED status"
+            );
+        }
+
+        // A slot outside the current weekly schedule must not be offered again
+        slot.setStatus(isInSchedule(slot)
+                ? SlotStatus.AVAILABLE
+                : SlotStatus.BLOCKED);
+
+        doctorSlotRepository.save(slot);
+    }
+
+    // Pending or confirmed appointments that have not started yet
+    private List<Appointment> findUpcomingForDoctor(Long doctorId) {
+        LocalDate today = LocalDate.now();
+        LocalTime now = LocalTime.now();
+
+        return appointmentRepository.findByDoctorId(doctorId)
+                .stream()
+                .filter(a -> a.getStatus() == AppointmentStatus.PENDING
+                        || a.getStatus() == AppointmentStatus.CONFIRMED)
+                .filter(a -> a.getAppointmentDate().isAfter(today)
+                        || (a.getAppointmentDate().isEqual(today)
+                        && a.getDoctorSlot().getStartTime().isAfter(now)))
+                .sorted(java.util.Comparator
+                        .comparing(Appointment::getAppointmentDate)
+                        .thenComparing(a -> a.getDoctorSlot().getStartTime()))
+                .toList();
+    }
+
+    private java.util.Comparator<Appointment> byDateAndTime() {
+        return java.util.Comparator
+                .comparing(Appointment::getAppointmentDate)
+                .thenComparing(a -> a.getDoctorSlot().getStartTime());
+    }
+
+    private boolean hasStarted(Appointment appointment) {
+        LocalDate today = LocalDate.now();
+
+        return appointment.getAppointmentDate().isBefore(today)
+                || (appointment.getAppointmentDate().isEqual(today)
+                && !appointment.getDoctorSlot().getStartTime().isAfter(LocalTime.now()));
+    }
+
+    // Pending or confirmed appointments that have not started yet
+    private List<Appointment> findUpcomingForPatient(Long patientId) {
+        return appointmentRepository.findByPatientId(patientId)
+                .stream()
+                .filter(a -> a.getStatus() == AppointmentStatus.PENDING
+                        || a.getStatus() == AppointmentStatus.CONFIRMED)
+                .filter(a -> !hasStarted(a))
+                .sorted(byDateAndTime())
+                .toList();
+    }
+
+    // Time has passed; cancelled and rejected have their own lists
+    private List<Appointment> findPastForPatient(Long patientId) {
+        return appointmentRepository.findByPatientId(patientId)
+                .stream()
+                .filter(a -> a.getStatus() != AppointmentStatus.CANCELLED
+                        && a.getStatus() != AppointmentStatus.REJECTED)
+                .filter(this::hasStarted)
+                .sorted(byDateAndTime().reversed())
+                .toList();
+    }
+
+    // True if the doctor has no weekly schedule, or the slot fits in it
+    private boolean isInSchedule(DoctorSlot slot) {
+        List<DoctorAvailability> week =
+                availabilityRepository.findByDoctorId(slot.getDoctor().getId());
+
+        if (week.isEmpty()) {
+            return true;
+        }
+
+        return week.stream().anyMatch(day -> {
+            if (day.getDayOfWeek() != slot.getSlotDate().getDayOfWeek()
+                    || slot.getStartTime().isBefore(day.getStartTime())
+                    || slot.getEndTime().isAfter(day.getEndTime())) {
+                return false;
+            }
+            long fromStart = java.time.Duration
+                    .between(day.getStartTime(), slot.getStartTime()).toMinutes();
+            long length = java.time.Duration
+                    .between(slot.getStartTime(), slot.getEndTime()).toMinutes();
+
+            return length == day.getSlotMinutes()
+                    && fromStart % day.getSlotMinutes() == 0;
+        });
     }
 }

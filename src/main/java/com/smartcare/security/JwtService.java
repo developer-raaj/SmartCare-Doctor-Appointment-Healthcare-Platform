@@ -28,6 +28,7 @@ public class JwtService {
     public String generateToken(String email) {
 
         return Jwts.builder()
+                .id(java.util.UUID.randomUUID().toString())
                 .subject(email)
                 .issuedAt(new Date())
                 .expiration(new Date(System.currentTimeMillis()
@@ -39,6 +40,10 @@ public class JwtService {
     // Extract email from JWT
     public String extractEmail(String token) {
         return extractAllClaims(token).getSubject();
+    }
+
+    public Date extractExpiration(String token) {
+        return extractAllClaims(token).getExpiration();
     }
 
     // Extract JWT claims

@@ -5,12 +5,16 @@ import com.smartcare.entity.Specialization;
 import com.smartcare.entity.User;
 import com.smartcare.enums.DoctorApprovalStatus;
 import com.smartcare.enums.Role;
+import com.smartcare.exception.BusinessException;
+import com.smartcare.exception.ResourceNotFoundException;
 import com.smartcare.repository.DoctorRepository;
 import com.smartcare.repository.SpecializationRepository;
 import com.smartcare.repository.UserRepository;
 import com.smartcare.service.DoctorService;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 
@@ -33,17 +37,20 @@ public class DoctorServiceImpl implements DoctorService {
     @Override
     public Doctor saveDoctor(Doctor doctor) {
         User user = userRepository.findById(doctor.getUser().getId())
-                .orElseThrow(() -> new RuntimeException("User not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
 
         Specialization specialization = specializationRepository.findById(doctor.getSpecialization().getId())
-                .orElseThrow(() -> new RuntimeException("Specialization not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("Specialization not found"));
 
         if (user.getRole() != Role.DOCTOR) {
-            throw new RuntimeException("User must have DOCTOR role");
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "User must have DOCTOR role"
+            );
         }
 
         if (doctorRepository.existsByUserId(user.getId())) {
-            throw new RuntimeException(
+            throw new BusinessException(
                     "Doctor profile already exists for this user"
             );
         }
@@ -59,7 +66,7 @@ public class DoctorServiceImpl implements DoctorService {
     @Override
     public Doctor getDoctorById(Long id) {
         return doctorRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Doctor Not Found With Id: "+ id));
+                .orElseThrow(() -> new ResourceNotFoundException("Doctor Not Found With Id: "+ id));
     }
 
     @Override
@@ -71,7 +78,7 @@ public class DoctorServiceImpl implements DoctorService {
     public void deleteDoctor(Long id) {
 
         if(!doctorRepository.existsById(id)){
-            throw new RuntimeException("Doctor Not Found With Id: "+id);
+            throw new ResourceNotFoundException("Doctor Not Found With Id: "+id);
         }
         doctorRepository.deleteById(id);
     }
@@ -80,9 +87,19 @@ public class DoctorServiceImpl implements DoctorService {
     public Doctor approveDoctor(Long doctorId) {
 
         Doctor doctor = doctorRepository.findById(doctorId)
-                .orElseThrow(() -> new RuntimeException("Doctor not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("Doctor not found"));
 
         doctor.setApprovalStatus(DoctorApprovalStatus.APPROVED);
+
+        return doctorRepository.save(doctor);
+    }
+
+    @Override
+    public Doctor rejectDoctor(Long doctorId) {
+        Doctor doctor = doctorRepository.findById(doctorId)
+                .orElseThrow(() -> new ResourceNotFoundException("Doctor not found"));
+
+        doctor.setApprovalStatus(DoctorApprovalStatus.REJECTED);
 
         return doctorRepository.save(doctor);
     }

@@ -1,6 +1,8 @@
 package com.smartcare.serviceimpl;
 
 import com.smartcare.entity.User;
+import com.smartcare.exception.BusinessException;
+import com.smartcare.exception.ResourceNotFoundException;
 import com.smartcare.repository.UserRepository;
 import com.smartcare.service.UserService;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -23,6 +25,12 @@ public class UserServiceImpl implements UserService {
 
     @Override
     public User saveUser(User user) {
+        if (userRepository.existsByEmail(user.getEmail())) {
+            throw new BusinessException(
+                    "Email already exists: " + user.getEmail()
+            );
+        }
+
         user.setPassword(
                 passwordEncoder.encode(user.getPassword())
         );
@@ -33,7 +41,11 @@ public class UserServiceImpl implements UserService {
     @Override
     public User getUserById(Long id) {
         return userRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("User Not Found With ID: "+ id));
+                .orElseThrow(() ->
+                        new ResourceNotFoundException(
+                                "User not found with ID: " + id
+                        )
+                );
     }
 
     @Override
@@ -43,9 +55,13 @@ public class UserServiceImpl implements UserService {
 
     @Override
     public void deleteUser(Long id) {
-        if(!userRepository.existsById(id)){
-            throw new RuntimeException("User Not Found With Id: "+ id);
+
+        if (!userRepository.existsById(id)) {
+            throw new ResourceNotFoundException(
+                    "User not found with ID: " + id
+            );
         }
+
         userRepository.deleteById(id);
     }
 }

@@ -31,6 +31,13 @@ public class DoctorSlotServiceImpl implements DoctorSlotService {
             Long doctorId,
             DoctorSlotRequest request) {
 
+        if (request == null) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Slot details are required"
+            );
+        }
+
         Doctor doctor = doctorRepository.findById(doctorId)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND,

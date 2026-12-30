@@ -52,6 +52,19 @@ public interface DoctorSlotRepository extends JpaRepository<DoctorSlot, Long> {
             @Param("endTime") LocalTime endTime
     );
 
+    // Lock a doctor's slots while the schedule is being applied
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+        SELECT s FROM DoctorSlot s
+        WHERE s.doctor.id = :doctorId
+        AND s.slotDate BETWEEN :from AND :to
+    """)
+    List<DoctorSlot> findForScheduleUpdate(
+            @Param("doctorId") Long doctorId,
+            @Param("from") LocalDate from,
+            @Param("to") LocalDate to
+    );
+
     // Lock doctor slot during appointment booking
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT s FROM DoctorSlot s WHERE s.id = :slotId")

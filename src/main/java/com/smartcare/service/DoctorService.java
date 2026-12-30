@@ -15,4 +15,6 @@ public interface DoctorService {
     void deleteDoctor(Long id);
 
     Doctor approveDoctor(Long doctorId);
+
+    Doctor rejectDoctor(Long doctorId);
 }

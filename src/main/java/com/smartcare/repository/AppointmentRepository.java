@@ -2,9 +2,11 @@ package com.smartcare.repository;
 
 import com.smartcare.entity.Appointment;
 import com.smartcare.enums.AppointmentStatus;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -15,6 +17,10 @@ import java.util.Optional;
 
 @Repository
 public interface AppointmentRepository extends JpaRepository<Appointment, Long> {
+
+    long countByAppointmentDate(LocalDate appointmentDate);
+
+    long countByStatus(AppointmentStatus status);
 
     Optional<Appointment> findByAppointmentNumber(String appointmentNumber);
 
@@ -69,6 +75,11 @@ public interface AppointmentRepository extends JpaRepository<Appointment, Long> 
 
     long countByPatientIdAndStatus(Long patientId, AppointmentStatus status);
 
+    boolean existsByDoctorSlotIdAndStatusIn(
+            Long doctorSlotId,
+            List<AppointmentStatus> statuses
+    );
+
     @Query("""
     SELECT a FROM Appointment a
     WHERE (:patientId IS NULL OR a.patient.id = :patientId)
@@ -82,5 +93,12 @@ public interface AppointmentRepository extends JpaRepository<Appointment, Long> 
             @Param("status") AppointmentStatus status,
             @Param("date") LocalDate date,
             Pageable pageable
+    );
+
+    // Lock appointment during status changes or rescheduling
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT a FROM Appointment a WHERE a.id = :appointmentId")
+    Optional<Appointment> findByIdForUpdate(
+            @Param("appointmentId") Long appointmentId
     );
 }

@@ -10,5 +10,6 @@ public class PatientAppointmentCountResponse {
     private long confirmed;
     private long completed;
     private long cancelled;
+    private long rejected;
     private long total;
 }

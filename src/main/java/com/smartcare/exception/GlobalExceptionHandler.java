@@ -45,13 +45,12 @@ public class GlobalExceptionHandler {
 
     // Handle DataIntegrity Violation
     @ExceptionHandler(DataIntegrityViolationException.class)
-    public ResponseEntity<Map<String, Object>> handleDataIntegrityViolation(
+    public ResponseEntity<String> handleDataIntegrityViolation(
             DataIntegrityViolationException ex) {
 
-        return buildResponse(
-                HttpStatus.CONFLICT,
-                "This doctor slot is already booked. Please select another slot."
-        );
+        return ResponseEntity
+                .status(HttpStatus.CONFLICT)
+                .body("Database conflict: the submitted data violates a database constraint.");
     }
 
     // Handle validation errors
