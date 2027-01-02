@@ -1,5 +1,7 @@
 package com.smartcare.exception;
 
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.ErrorResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -95,6 +97,15 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Map<String, Object>> handleGlobalException(
             Exception ex) {
+
+        // Spring's own 400, 404, 405 and 415 errors carry their status
+        if (ex instanceof ErrorResponse error) {
+            return buildResponse(HttpStatus.valueOf(error.getStatusCode().value()),
+                    error.getBody().getDetail());
+        }
+        if (ex instanceof MethodArgumentTypeMismatchException mismatch) {
+            return buildResponse(HttpStatus.BAD_REQUEST, "Invalid value for " + mismatch.getName());
+        }
 
         log.error("Unexpected application error", ex);
 

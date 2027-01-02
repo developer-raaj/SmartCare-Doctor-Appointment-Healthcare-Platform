@@ -22,6 +22,8 @@ public interface DoctorSlotRepository extends JpaRepository<DoctorSlot, Long> {
             SlotStatus status
     );
 
+    List<DoctorSlot> findByDoctor_Id(Long doctorId);
+
     // Find all slots between two dates
     List<DoctorSlot> findByDoctor_IdAndSlotDateBetweenOrderBySlotDateAscStartTimeAsc(
             Long doctorId,

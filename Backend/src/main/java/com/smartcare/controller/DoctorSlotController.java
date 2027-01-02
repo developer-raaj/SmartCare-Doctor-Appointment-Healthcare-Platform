@@ -77,4 +77,14 @@ public class DoctorSlotController {
 
         return ResponseEntity.ok(slots);
     }
+
+    @PreAuthorize("hasRole('DOCTOR') and " +
+            "@appointmentSecurity.isDoctorOwner(#doctorId)")
+    @DeleteMapping("/{doctorId}/slots/{slotId}")
+    public ResponseEntity<String> deleteSlot(
+            @PathVariable Long doctorId,
+            @PathVariable Long slotId) {
+        doctorSlotService.deleteSlot(doctorId, slotId);
+        return ResponseEntity.ok("Slot removed");
+    }
 }

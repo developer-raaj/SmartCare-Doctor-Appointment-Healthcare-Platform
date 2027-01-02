@@ -1,5 +1,6 @@
 package com.smartcare.serviceimpl;
 
+import org.springframework.transaction.annotation.Transactional;
 import com.smartcare.entity.Doctor;
 import com.smartcare.entity.Specialization;
 import com.smartcare.entity.User;
@@ -28,6 +29,9 @@ public class DoctorServiceImpl implements DoctorService {
 
     @Autowired
     private SpecializationRepository specializationRepository;
+
+    @Autowired
+    private AccountRemovalService accountRemoval;
 
     // Constructor Injection
     public DoctorServiceImpl(DoctorRepository doctorRepository){
@@ -76,20 +80,18 @@ public class DoctorServiceImpl implements DoctorService {
 
     @Override
     public void deleteDoctor(Long id) {
-
-        if(!doctorRepository.existsById(id)){
-            throw new ResourceNotFoundException("Doctor Not Found With Id: "+id);
-        }
-        doctorRepository.deleteById(id);
+        accountRemoval.removeDoctor(id);
     }
 
     @Override
+    @Transactional
     public Doctor approveDoctor(Long doctorId) {
 
         Doctor doctor = doctorRepository.findById(doctorId)
                 .orElseThrow(() -> new ResourceNotFoundException("Doctor not found"));
 
         doctor.setApprovalStatus(DoctorApprovalStatus.APPROVED);
+        doctor.getUser().setEnabled(true);          // re-activates a removed doctor
 
         return doctorRepository.save(doctor);
     }

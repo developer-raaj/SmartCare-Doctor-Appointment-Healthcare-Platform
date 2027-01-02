@@ -11,4 +11,6 @@ public interface DoctorSlotService {
     DoctorSlotResponse createSlot(Long doctorId, DoctorSlotRequest request);
 
     List<DoctorSlotResponse> getAvailableSlots(Long doctorId, LocalDate date);
+
+    void deleteSlot(Long doctorId, Long slotId);
 }
