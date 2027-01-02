@@ -1,5 +1,6 @@
 package com.smartcare.serviceimpl;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import com.smartcare.entity.User;
 import com.smartcare.exception.BusinessException;
 import com.smartcare.exception.ResourceNotFoundException;
@@ -15,6 +16,9 @@ public class UserServiceImpl implements UserService {
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
+
+    @Autowired
+    private AccountRemovalService accountRemoval;
 
     public UserServiceImpl(
             UserRepository userRepository,
@@ -55,13 +59,6 @@ public class UserServiceImpl implements UserService {
 
     @Override
     public void deleteUser(Long id) {
-
-        if (!userRepository.existsById(id)) {
-            throw new ResourceNotFoundException(
-                    "User not found with ID: " + id
-            );
-        }
-
-        userRepository.deleteById(id);
+        accountRemoval.removeUser(id);
     }
 }

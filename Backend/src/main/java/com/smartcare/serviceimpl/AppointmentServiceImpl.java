@@ -117,6 +117,7 @@ public class AppointmentServiceImpl implements AppointmentService {
         }
 
         // 10. Create appointment
+        ensurePatientIsFree(patient.getId(), slot, null);
         Appointment appointment = new Appointment();
 
         appointment.setAppointmentNumber(
@@ -296,6 +297,9 @@ public class AppointmentServiceImpl implements AppointmentService {
             );
         }
 
+        if (appointment.getStatus() == AppointmentStatus.RESCHEDULED) {
+            throw new BusinessException("This appointment was already rescheduled");
+        }
         if (appointment.getStatus() == AppointmentStatus.REJECTED) {
             throw new BusinessException(
                     "Rejected appointment cannot be cancelled"
@@ -491,6 +495,9 @@ public class AppointmentServiceImpl implements AppointmentService {
         }
 
         // 5. Update appointment status
+        if (!hasStarted(appointment)) {
+            throw new com.smartcare.exception.BusinessException("An appointment can be completed only after its start time");
+        }
         appointment.setStatus(AppointmentStatus.COMPLETED);
 
         // 6. Save updated appointment
@@ -680,6 +687,9 @@ public class AppointmentServiceImpl implements AppointmentService {
         }
 
         // 6. Prevent rescheduling rejected appointments
+        if (appointment.getStatus() == AppointmentStatus.RESCHEDULED) {
+            throw new BusinessException("This appointment was already rescheduled");
+        }
         if (appointment.getStatus() == AppointmentStatus.REJECTED) {
             throw new BusinessException(
                     "Rejected appointment cannot be rescheduled"
@@ -769,8 +779,9 @@ public class AppointmentServiceImpl implements AppointmentService {
         }
 
         // 15. Cancel the old appointment and release its slot
+        ensurePatientIsFree(appointment.getPatient().getId(), newSlot, appointmentId);
         releaseBookedSlot(appointment.getDoctorSlot().getId());
-        appointment.setStatus(AppointmentStatus.CANCELLED);
+        appointment.setStatus(AppointmentStatus.RESCHEDULED);
         appointmentRepository.save(appointment);
 
         // 16. Create a new booking, which the doctor has to confirm again
@@ -813,9 +824,7 @@ public class AppointmentServiceImpl implements AppointmentService {
         validateDoctorAccess(doctorId);
 
         List<Appointment> appointments =
-                appointmentRepository.findByDoctorIdAndAppointmentDateAfter(
-                        doctorId, LocalDate.now()
-                );
+                findUpcomingForDoctor(doctorId);
 
         return appointments.stream()
                 .map(this::mapToResponse)
@@ -879,7 +888,8 @@ public class AppointmentServiceImpl implements AppointmentService {
                 .findByDoctorIdAndAppointmentDate(doctorId, LocalDate.now())
                 .stream()
                 .filter(a -> a.getStatus() != AppointmentStatus.CANCELLED
-                        && a.getStatus() != AppointmentStatus.REJECTED)
+                        && a.getStatus() != AppointmentStatus.REJECTED
+                        && a.getStatus() != AppointmentStatus.RESCHEDULED)
                 .count();
 
         long upcoming = findUpcomingForDoctor(doctorId).size();
@@ -924,9 +934,7 @@ public class AppointmentServiceImpl implements AppointmentService {
         validatePatientAccess(patientId);
 
         List<Appointment> appointments =
-                appointmentRepository.findByPatientIdAndAppointmentDateAfter(
-                        patientId, LocalDate.now()
-                );
+                findUpcomingForPatient(patientId);
 
         return appointments.stream()
                 .map(this::mapToResponse)
@@ -1002,7 +1010,8 @@ public class AppointmentServiceImpl implements AppointmentService {
                 .findByPatientIdAndAppointmentDate(patientId, LocalDate.now())
                 .stream()
                 .filter(a -> a.getStatus() != AppointmentStatus.CANCELLED
-                        && a.getStatus() != AppointmentStatus.REJECTED)
+                        && a.getStatus() != AppointmentStatus.REJECTED
+                        && a.getStatus() != AppointmentStatus.RESCHEDULED)
                 .count();
 
         long upcoming = findUpcomingForPatient(patientId).size();
@@ -1020,6 +1029,21 @@ public class AppointmentServiceImpl implements AppointmentService {
         response.setRejectedAppointments(rejected);
 
         return response;
+    }
+
+    // A patient cannot be in two places at once
+    private void ensurePatientIsFree(Long patientId, DoctorSlot slot, Long ignoreAppointmentId) {
+        boolean clash = appointmentRepository
+                .findByPatientIdAndAppointmentDate(patientId, slot.getSlotDate())
+                .stream()
+                .filter(a -> !a.getId().equals(ignoreAppointmentId))
+                .filter(a -> a.getStatus() == AppointmentStatus.PENDING
+                        || a.getStatus() == AppointmentStatus.CONFIRMED)
+                .anyMatch(a -> a.getDoctorSlot().getStartTime().isBefore(slot.getEndTime())
+                        && a.getDoctorSlot().getEndTime().isAfter(slot.getStartTime()));
+        if (clash) {
+            throw new BusinessException("This patient already has another appointment at that time");
+        }
     }
 
     private AppointmentResponse mapToResponse(Appointment appointment) {
@@ -1052,6 +1076,14 @@ public class AppointmentServiceImpl implements AppointmentService {
         response.setStatus(appointment.getStatus());
         response.setReason(appointment.getReason());
         response.setCreatedAt(appointment.getCreatedAt());
+        var doctor = appointment.getDoctor();
+        response.setStartTime(appointment.getDoctorSlot().getStartTime());
+        response.setEndTime(appointment.getDoctorSlot().getEndTime());
+        response.setSpecialization(doctor.getSpecialization().getName());
+        response.setClinicName(doctor.getClinicName());
+        response.setClinicAddress(doctor.getClinicAddress());
+        response.setCity(doctor.getCity());
+        response.setDoctorMobile(doctor.getUser().getMobile());
 
         return response;
     }
@@ -1216,7 +1248,7 @@ public class AppointmentServiceImpl implements AppointmentService {
         }
 
         // A slot outside the current weekly schedule must not be offered again
-        slot.setStatus(isInSchedule(slot)
+        slot.setStatus(slot.isManual() || isInSchedule(slot)
                 ? SlotStatus.AVAILABLE
                 : SlotStatus.BLOCKED);
 
@@ -1271,7 +1303,8 @@ public class AppointmentServiceImpl implements AppointmentService {
         return appointmentRepository.findByPatientId(patientId)
                 .stream()
                 .filter(a -> a.getStatus() != AppointmentStatus.CANCELLED
-                        && a.getStatus() != AppointmentStatus.REJECTED)
+                        && a.getStatus() != AppointmentStatus.REJECTED
+                        && a.getStatus() != AppointmentStatus.RESCHEDULED)
                 .filter(this::hasStarted)
                 .sorted(byDateAndTime().reversed())
                 .toList();

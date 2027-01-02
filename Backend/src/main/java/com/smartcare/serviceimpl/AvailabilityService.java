@@ -114,13 +114,13 @@ public class AvailabilityService {
 
             if (replace) {
                 List<DoctorSlot> booked = slots.stream()
-                        .filter(s -> s.getStatus() == SlotStatus.BOOKED)
+                        .filter(s -> s.getStatus() == SlotStatus.BOOKED || s.isManual())
                         .toList();
                 kept.addAll(booked);
 
                 for (DoctorSlot slot : slots) {
                     boolean past = date.equals(today) && !slot.getStartTime().isAfter(now);
-                    if (slot.getStatus() == SlotStatus.BOOKED || past) {
+                    if (slot.getStatus() == SlotStatus.BOOKED || slot.isManual() || past) {
                         continue;
                     }
                     LocalTime end = wanted.get(slot.getStartTime());

@@ -23,4 +23,6 @@ public class DoctorSlotResponse {
 
     private SlotStatus status;
 
+    private boolean manual;
+
 }

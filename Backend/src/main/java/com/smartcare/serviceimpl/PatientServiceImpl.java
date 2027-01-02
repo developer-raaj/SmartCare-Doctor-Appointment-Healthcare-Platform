@@ -1,5 +1,6 @@
 package com.smartcare.serviceimpl;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import com.smartcare.entity.Patient;
 import com.smartcare.entity.User;
 import com.smartcare.enums.Role;
@@ -18,6 +19,9 @@ public class PatientServiceImpl implements PatientService {
 
     private final PatientRepository patientRepository;
     private final UserRepository userRepository;
+
+    @Autowired
+    private AccountRemovalService accountRemoval;
 
     // Constructor Injection
     public PatientServiceImpl(PatientRepository patientRepository, UserRepository userRepository){
@@ -56,16 +60,14 @@ public class PatientServiceImpl implements PatientService {
 
     @Override
     public List<Patient> getAllPatients() {
-        return patientRepository.findAll();
+        return patientRepository.findAll().stream()
+                .filter(p -> p.getUser().isEnabled())      // hide removed accounts
+                .toList();
     }
 
     @Override
     public void deletePatient(Long id) {
-        if(!patientRepository.existsById(id)){
-            throw new ResourceNotFoundException("Patient Not Found With Id: "+ id);
-        }
-        patientRepository.deleteById(id);
-
+        accountRemoval.removePatient(id);
     }
 
     @Override

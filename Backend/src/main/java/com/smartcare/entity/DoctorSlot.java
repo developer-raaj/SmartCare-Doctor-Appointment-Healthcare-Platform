@@ -1,5 +1,6 @@
 package com.smartcare.entity;
 
+import org.hibernate.annotations.ColumnDefault;
 import com.smartcare.enums.SlotStatus;
 import jakarta.persistence.*;
 import lombok.Getter;
@@ -11,12 +12,12 @@ import java.time.LocalTime;
 
 @Entity
 @Table(name = "doctor_slots",
-       uniqueConstraints = {
-        @UniqueConstraint(
-               name = "uk_doctor_slot",
-               columnNames = {"doctor_id", "slot_date", "start_time"}
-        )
-       })
+        uniqueConstraints = {
+                @UniqueConstraint(
+                        name = "uk_doctor_slot",
+                        columnNames = {"doctor_id", "slot_date", "start_time"}
+                )
+        })
 @Getter
 @Setter
 @NoArgsConstructor
@@ -43,4 +44,7 @@ public class DoctorSlot {
     @Column(nullable = false, length = 20)
     private SlotStatus status = SlotStatus.AVAILABLE;
 
+    @Column(nullable = false)
+    @ColumnDefault("false")
+    private boolean manual;
 }

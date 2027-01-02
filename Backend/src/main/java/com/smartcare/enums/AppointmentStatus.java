@@ -6,5 +6,6 @@ public enum AppointmentStatus {
     CONFIRMED,
     REJECTED,
     CANCELLED,
-    COMPLETED
+    COMPLETED,
+    RESCHEDULED
 }
